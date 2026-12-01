@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.11.18
+// @version      2026.11.19
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.11.18';
+  const SCRIPT_VERSION = '2026.11.19';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -3691,7 +3691,8 @@
     });
     return finance.then(function (data) {
       const mode = financeCostMode(projectSettings, Boolean(data.quota));
-      return buildFinanceRows(data.hours, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), mode).total;
+      const model = buildFinanceRows(data.hours, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), mode);
+      return {total: model.total, unpriced: model.rows.filter(function (r) { return r.cost === null; }).map(function (r) { return r.name; })};
     });
   }
 
@@ -3757,13 +3758,15 @@
             const allIn = !entry.name && entry.budget && chip._allCost !== undefined; // „Gesamt“ mit Budget: alle Portal-Buchungen, auch ohne Ticket
             if (mc.covered || allIn) {
               const spent = allIn ? chip._allCost : mc.cost;
+              const unpriced = allIn ? chip._allUnpriced || [] : [];
               const target = entry.budget || entry.sold * price; // Budget schlägt Erlös aus verkauften SP
               costCost = spent;
               costRevenue = target;
               costWhy = entry.budget ? 'Budget ' + formatEuro(entry.budget) + ' (von dir pro Eintrag in den Einstellungen unter „Verkaufte SP“ eingetragen). Gebucht: ' + formatEuro(spent) + (allIn ? ' aus allen Portal-Buchungen des Projekts, auch ohne Ticket' + (mc.covered ? '; davon \uD83C\uDFAB ' + formatEuro(mc.cost) + ' auf Tickets (' + mc.covered + ' von ' + total.issues + ' Tickets mit geladenen Buchungen).' : '.') : ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins; Buchungen ohne Ticket sind nicht dabei.' : '.')) :
                 'Erlös ' + formatEuro(target) + ' = ' + entry.sold + ' verkaufte SP × ' + formatEuro(price) + ' Verkaufspreis pro SP (VP, aus den Einstellungen). Gebucht: ' + formatEuro(spent) + ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins.' : '.');
               const ticketPart = allIn && mc.covered ? ' (\uD83C\uDFAB ' + (mc.covered < total.issues ? '≥ ' : '') + formatEuro(mc.cost) + ')' : ''; // 🎫 = davon auf Tickets gebucht
-              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
+              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) + (unpriced.length ? ' \u26A0\uFE0F ' + unpriced.length + ' ohne Satz' : '') : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
+              if (unpriced.length) costWhy += ' ACHTUNG: ' + unpriced.join(', ') + ' ' + (unpriced.length === 1 ? 'hat' : 'haben') + ' Stunden gebucht, aber keine Rolle/keinen Satz: nicht eingerechnet, die Summe ist zu niedrig. Rolle im Finanz-Dashboard zuweisen.';
               costTitle = '. Kosten bisher (' + (effectiveCostMode(projectSettings) === 'external' ? 'extern' : 'intern') + ') ' + formatEuro(spent) + ' von ' + formatEuro(target) + (entry.budget ? ' Budget' : ' Erlös') +
                 (allIn ? ', aus allen Portal-Buchungen des Projekts (auch ohne Ticket)' : ' (' + marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent) +
                 '), aus den Buchungen von ' + mc.covered + ' von ' + total.issues + ' Tickets, deren Fortschritt geladen ist' + (entry.budget ? '; Buchungen ohne Ticket sind nicht dabei' : ''));
@@ -3788,8 +3791,9 @@
         milestoneChips.push(chip);
         chip._ambientUpdate();
         if (!entry.name && entry.budget && projectSettings.costShow && isFeatureOn('milestoneCost')) {
-          fetchProjectTotalCost(projectSettings).then(function (cost) {
-            chip._allCost = cost;
+          fetchProjectTotalCost(projectSettings).then(function (result) {
+            chip._allCost = result.total;
+            chip._allUnpriced = result.unpriced;
             chip._ambientUpdate();
           }).catch(function (err) { warn('Gesamtkosten für das Budget nicht ladbar:', err); });
         }
