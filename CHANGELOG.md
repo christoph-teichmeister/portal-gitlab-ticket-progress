@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.11.20
+
+- Verkaufte SP und Budget sind einzeln optional: ein Eintrag (z. B. „Gesamt“) geht auch nur mit Budget, ohne SP. Der Chip zeigt dann die SP im Board ohne „/ y“.
+
 ## 2026.11.19
 
 - Budget-Chip „Gesamt“: Wer Stunden gebucht hat, aber keine Rolle oder keinen Satz hat, zählte stillschweigend 0 €. Jetzt zeigt der Chip „⚠️ n ohne Satz“, der Hover nennt die Namen (Rolle im Finanz-Dashboard zuweisen).
