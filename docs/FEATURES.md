@@ -256,8 +256,8 @@ die Schätzung daraus).
 - Wartungsprojekte mit Stundenkontingent: hat ein Portal-Projekt (Hauptprojekt oder zusätzliches) in den Financial data die Zeile
   „Hour quota“, zeigt dessen Balkenzeile eine Pille `gebucht / Kontingent h` (grün, gelb ab 80 %, rot ab 100 %; Tooltip: Zeitraum,
   h pro Monat, Verfall). Das Finanz-Dashboard zeigt das Kontingent als breite Kachel. Nur mit „Kosten anzeigen“.
-- „Interne Sätze aus Admin laden“ (nur mit Portal-Staff-Zugang): findet den Weg ohne feste Admin-URL über Links (Portal-Seite →
-  „Django Admin“ → Link der Level-Kostensätze → Tabelle, nur auf dem Portal-Host), liest Level, Projektrolle und internen Satz und
+- „Sätze aus Admin laden“ (nur mit Portal-Staff-Zugang): findet den Weg ohne feste Admin-URL über Links (Portal-Seite →
+  „Django Admin“ → Link der Level-Kostensätze (intern und extern; extern nur für Rollen ohne Portal-Tagessatz) → Tabelle, nur auf dem Portal-Host), liest Level, Projektrolle und internen Satz und
   trägt sie für die Rollen der Tabelle ein (Schlüssel „Rolle (Level X)“). Ohne Zugriff meldet der Button das, die Hand-Eingabe bleibt.
 - Die internen €/h pro Rolle (z. B. „Developer (Level 3)“) trägst du selbst ein. Es gibt keine API dafür, die Werte
   liegen nur lokal im Tampermonkey-Speicher (`GM_*`, wie der API-Token, nicht in `localStorage`, den andere Scripte lesen könnten) und gelten nur für das jeweilige Projekt (Board). Extern = Tagessatz ÷ 8.

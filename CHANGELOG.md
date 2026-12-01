@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026.11.23
+
+- Der Admin-Button („Sätze aus Admin laden“) holt auch den „Externen Kostensatz (€/h)“ und trägt ihn für Rollen ein, zu denen das Portal-Projekt keinen Tagessatz nennt (z. B. Cloud Engineering, Proxy-PO). Tagessätze aus der Projekttabelle bleiben unangetastet.
+- Kostensätze: Rollen ohne Tagessatz im Portal (nur aus dem Profil bekannt, z. B. Cloud Engineering, Proxy-PO) bekommen ein Feld „€/h extern“; der Wert gilt für alle Personen der Rolle. Fehlt er, warnt die Prüfung auch im externen Modus.
+- „Interne Sätze aus Admin laden“ funktioniert auch mit deutschem Portal: Link „Django-Administration“ (oder die Admin-URL) und deutsche Spaltenköpfe (Stufe, Projektrolle, Interne Kosten) werden erkannt; passt die Tabelle trotzdem nicht, nennt die Meldung die gefundenen Spalten.
+- Finanz-Dashboard: Die Stundenzahl je Person ist anklickbar und öffnet die vorgefilterte Timesheet-Tabelle im Portal (wie das ↗, im Zeitraum-Modus mit dem Zeitraum).
+- Ladebalken „Rollen der Buchenden aus den Profilen“ im Finanz-Dashboard mit mehr Innenabstand (das Padding wurde von der Hinweis-Klasse überschrieben). Nach dem Nachladen der Rollen zeichnet sich die Tabelle darunter immer neu.
+- Finanz-Dashboard: Personen, deren Rolle bekannt ist, aber ohne Satz, zeigen „⚠️ kein Satz“ statt „—“, und ein Hinweis unter der Tabelle nennt die betroffenen Rollen (auch bei externen Sätzen). Ihre Kosten und Balken fehlen, solange kein Satz eingetragen ist.
+
+## 2026.11.22
+
+- Finanz-Dashboard und Budget-Chip funktionieren wieder mit deutschem Portal („Keine Tabelle ‚Hours per employee‘ gefunden“): deutsche Spaltenköpfe (Mitarbeiter, Gesamt/Insgesamt) werden erkannt. Findet das Dashboard die Tabelle trotzdem nicht, nennt die Fehlermeldung jetzt die gefundenen Spalten.
+- Budget-Beträge ohne Dezimalstellen („74.780“) werden als Tausender gelesen, nicht als 74,78.
+- Chip mit Budget zeigt nie mehr stillschweigend nichts: „⚠️ Budget … ohne Kosten (Grund)“, wenn Kosten ausgeschaltet oder das Portal nicht ladbar ist. „Gesamt“ braucht keine Personentabelle mehr. Meilenstein-Budgets tragen „🎫 nur Tickets“ im Chip.
+
+## 2026.11.21
+
+- Budget „Gesamt“: Die Gesamtkosten kommen jetzt direkt aus dem Portal (Gesamtbudget − Restbudget = „Kosten (kalkulatorisch)“) und decken damit alle Buchungen ab, auch von Personen ohne bekannte Rolle. Nur ohne diese Portal-Zahlen wird aus Stunden × Satz gerechnet. Lässt sich das Portal nicht laden, steht im Chip „⚠️ nur Tickets (Portal: Grund)“ statt stillschweigend nur der Ticket-Kosten.
+
 ## 2026.11.20
 
 - Verkaufte SP und Budget sind einzeln optional: ein Eintrag (z. B. „Gesamt“) geht auch nur mit Budget, ohne SP. Der Chip zeigt dann die SP im Board ohne „/ y“.

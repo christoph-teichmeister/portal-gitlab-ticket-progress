@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.11.20
+// @version      2026.11.23
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.11.20';
+  const SCRIPT_VERSION = '2026.11.23';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -329,7 +329,7 @@
       '.ambient-fin-loading.is-complete .ambient-fin-step-icon::before{animation:ambient-pop .4s ease}' +
       '@keyframes ambient-pop{0%{transform:scale(.3)}60%{transform:scale(1.5)}100%{transform:scale(1)}}' +
       '@keyframes ambient-complete-out{to{opacity:0;transform:scale(.96)}}' +
-      '.ambient-fin-roles-loader{padding:.75rem 1rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px;flex-direction:row;gap:1rem;align-items:center}' +
+      '.ambient-fin-note.ambient-fin-roles-loader{display:flex;padding:.9rem 1.1rem;font-size:.9rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px;flex-direction:row;gap:1rem;align-items:center}' + // höhere Spezifität: .ambient-fin-note setzt sonst das Padding zurück
       '.ambient-fin-roles-loader .ambient-fin-overall{display:none}' +
       '.ambient-fin-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.75rem}' +
       '.ambient-fin-tile{display:flex;flex-direction:column;gap:.15rem;padding:.8rem 1rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px}' +
@@ -374,6 +374,8 @@
       '.ambient-fin-delta.is-flat{color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-row>*{min-width:0}' +
       '.ambient-fin-link{margin-left:.4rem;color:var(--gl-text-color-subtle,#a1a1aa);text-decoration:none;opacity:.7}' +
+      '.ambient-fin-hours-link{color:inherit;text-decoration:none}' +
+      '.ambient-fin-hours-link:hover{color:var(--gl-text-color-link,#4da3ff);text-decoration:underline dotted}' +
       '.ambient-fin-link:hover{opacity:1;color:var(--gl-text-color-link,#4da3ff);text-decoration:none}' +
       '.ambient-fin-name{display:flex;align-items:center;min-width:0;white-space:nowrap}' +
       '.ambient-fin-name>.ambient-fin-dot,.ambient-fin-name>.ambient-fin-link{flex:0 0 auto}' +
@@ -3690,6 +3692,9 @@
       return data;
     });
     return finance.then(function (data) {
+      // Portal-Zahl hat Vorrang: Gesamtbudget − Restbudget = alle Kosten (kalkulatorisch), ohne Lücken bei unbekannten Rollen
+      const full = data.accumulated !== null ? data.accumulated : data.budget;
+      if (full !== null && data.residual !== null) return {total: Math.round((full - data.residual) * 100) / 100, unpriced: [], fromPortal: true};
       const mode = financeCostMode(projectSettings, Boolean(data.quota));
       const model = buildFinanceRows(data.hours, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), mode);
       return {total: model.total, unpriced: model.rows.filter(function (r) { return r.cost === null; }).map(function (r) { return r.name; })};
@@ -3754,19 +3759,21 @@
           let costWhy = '';
           let costRevenue = 0;
           const price = effectiveSpPrice(projectSettings);
-          if (projectSettings.costShow && isFeatureOn('milestoneCost') && ((price && entry.sold > 0) || entry.budget) && projectSettings.costPeople.length) {
+          const totalBudget = !entry.name && entry.budget; // Portal-Zahl braucht weder Personentabelle noch Sätze
+          if (projectSettings.costShow && isFeatureOn('milestoneCost') && ((price && entry.sold > 0) || entry.budget) && (projectSettings.costPeople.length || totalBudget)) {
             const mc = milestoneCostFromCache(projectSettings, total.iids, effectiveCostMode(projectSettings));
+            const allFail = !entry.name && entry.budget && chip._allFail;
             const allIn = !entry.name && entry.budget && chip._allCost !== undefined; // „Gesamt“ mit Budget: alle Portal-Buchungen, auch ohne Ticket
-            if (mc.covered || allIn) {
+            if (mc.covered || allIn) { // allFail: nur Ticket-Kosten, aber sichtbar markiert
               const spent = allIn ? chip._allCost : mc.cost;
               const unpriced = allIn ? chip._allUnpriced || [] : [];
               const target = entry.budget || entry.sold * price; // Budget schlägt Erlös aus verkauften SP
               costCost = spent;
               costRevenue = target;
-              costWhy = entry.budget ? 'Budget ' + formatEuro(entry.budget) + ' (von dir pro Eintrag in den Einstellungen unter „Verkaufte SP“ eingetragen). Gebucht: ' + formatEuro(spent) + (allIn ? ' aus allen Portal-Buchungen des Projekts, auch ohne Ticket' + (mc.covered ? '; davon \uD83C\uDFAB ' + formatEuro(mc.cost) + ' auf Tickets (' + mc.covered + ' von ' + total.issues + ' Tickets mit geladenen Buchungen).' : '.') : ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins; Buchungen ohne Ticket sind nicht dabei.' : '.')) :
+              costWhy = entry.budget ? 'Budget ' + formatEuro(entry.budget) + ' (von dir pro Eintrag in den Einstellungen unter „Verkaufte SP“ eingetragen). Gebucht: ' + formatEuro(spent) + (allIn ? ' ' + (chip._allFromPortal ? 'laut Portal (Gesamtbudget − Restbudget, kalkulatorisch)' : 'aus allen Portal-Buchungen des Projekts') + ', auch ohne Ticket' + (mc.covered ? '; davon \uD83C\uDFAB ' + formatEuro(mc.cost) + ' auf Tickets (' + mc.covered + ' von ' + total.issues + ' Tickets mit geladenen Buchungen).' : '.') : ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins; Buchungen ohne Ticket sind nicht dabei.' : '.')) :
                 'Erlös ' + formatEuro(target) + ' = ' + entry.sold + ' verkaufte SP × ' + formatEuro(price) + ' Verkaufspreis pro SP (VP, aus den Einstellungen). Gebucht: ' + formatEuro(spent) + ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins.' : '.');
-              const ticketPart = allIn && mc.covered ? ' (\uD83C\uDFAB ' + (mc.covered < total.issues ? '≥ ' : '') + formatEuro(mc.cost) + ')' : ''; // 🎫 = davon auf Tickets gebucht
-              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) + (unpriced.length ? ' \u26A0\uFE0F ' + unpriced.length + ' ohne Satz' : '') : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
+              const ticketPart = allIn && mc.covered && projectSettings.costPeople.length ? ' (\uD83C\uDFAB ' + (mc.covered < total.issues ? '≥ ' : '') + formatEuro(mc.cost) + ')' : ''; // 🎫 = davon auf Tickets gebucht
+              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) + (unpriced.length ? ' \u26A0\uFE0F ' + unpriced.length + ' ohne Satz' : '') + (allFail ? ' \u26A0\uFE0F nur Tickets (Portal: ' + allFail + ')' : '') + (entry.name && entry.budget ? ' \uD83C\uDFAB nur Tickets' : '') : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
               if (unpriced.length) costWhy += ' ACHTUNG: ' + unpriced.join(', ') + ' ' + (unpriced.length === 1 ? 'hat' : 'haben') + ' Stunden gebucht, aber keine Rolle/keinen Satz: nicht eingerechnet, die Summe ist zu niedrig. Rolle im Finanz-Dashboard zuweisen.';
               costTitle = '. Kosten bisher (' + (effectiveCostMode(projectSettings) === 'external' ? 'extern' : 'intern') + ') ' + formatEuro(spent) + ' von ' + formatEuro(target) + (entry.budget ? ' Budget' : ' Erlös') +
                 (allIn ? ', aus allen Portal-Buchungen des Projekts (auch ohne Ticket)' : ' (' + marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent) +
@@ -3786,6 +3793,14 @@
             figure.className = 'ambient-ms-part ambient-ms-cost ' + costTone(costCost, costRevenue);
             figure.title = costWhy;
             chip.appendChild(figure);
+          } else if (entry.budget) { // Budget gepflegt, aber nichts anzeigbar: sichtbar sagen warum statt still wegzulassen
+            const hidden = !(projectSettings.costShow && isFeatureOn('milestoneCost'));
+            const why = chip._allFail ? 'Portal: ' + chip._allFail : hidden ? 'Kosten anzeigen ist aus' : '';
+            if (why) {
+              const warnPart = createTextSpan('\u26A0\uFE0F Budget ' + formatEuro(entry.budget) + ' ohne Kosten (' + why + ')');
+              warnPart.className = 'ambient-ms-part ambient-ms-cost ambient-cost-over';
+              chip.appendChild(warnPart);
+            }
           }
           chip.title = baseTitle + costTitle + '. Klick: neu laden.';
         };
@@ -3795,8 +3810,13 @@
           fetchProjectTotalCost(projectSettings).then(function (result) {
             chip._allCost = result.total;
             chip._allUnpriced = result.unpriced;
+            chip._allFromPortal = result.fromPortal;
             chip._ambientUpdate();
-          }).catch(function (err) { warn('Gesamtkosten für das Budget nicht ladbar:', err); });
+          }).catch(function (err) {
+            warn('Gesamtkosten für das Budget nicht ladbar:', err);
+            chip._allFail = (err && err.message) || 'unbekannt';
+            chip._ambientUpdate();
+          });
         }
       }).catch(function (err) {
         warn('Meilenstein-SP fehlgeschlagen:', err);
@@ -4307,8 +4327,10 @@
         if (row.cells.length !== 2) return;
         const key = row.cells[0].textContent.trim().toLowerCase();
         if (/^(hour quota|stundenkontingent|kontingent)/.test(key)) result.quota = parseQuotaText(row.cells[1].textContent);
-        const value = parseLooseNumber(row.cells[1].textContent);
+        let value = parseLooseNumber(row.cells[1].textContent);
         if (value === null) return;
+        const plain = /(\d{1,3}(?:\.\d{3})+)(?![\d,])/.exec(row.cells[1].textContent); // „74.780“ ohne Dezimalstellen: Punkt = Tausender, nicht Komma
+        if (plain && !/,/.test(plain.input.slice(plain.index, plain.index + plain[0].length + 1))) value = Number(plain[1].replace(/\./g, ''));
         if (/^(initial budget|initialbudget|anfangsbudget|ausgangsbudget)/.test(key)) result.budget = value;
         else if (/^(accumulated budget|gesamtbudget|kumuliertes budget)/.test(key)) result.accumulated = value;
         else if (/^(residual budget|restbudget)/.test(key)) result.residual = value;
@@ -4317,9 +4339,9 @@
       Array.from(doc.querySelectorAll('table')).forEach(function (table) {
         if (table.querySelector('table')) return;
         const heads = Array.from(table.querySelectorAll('th')).map(function (th) { return th.textContent.trim().toLowerCase(); });
-        const iName = heads.indexOf('name');
-        const iTotal = heads.findIndex(function (h) { return /^(total|gesamt|summe)/.test(h); });
-        if (iName < 0 || iTotal < 0 || !heads.some(function (h) { return /billable|abrechenbar/.test(h); })) return;
+        const iName = heads.findIndex(function (h) { return /^(name|mitarbeiter|person)/.test(h); });
+        const iTotal = heads.findIndex(function (h) { return /^(total|gesamt|summe|insgesamt)/.test(h); });
+        if (iName < 0 || iTotal < 0) return; // „billable/abrechenbar“ nicht mehr nötig: deutsche Spaltennamen waren unbekannt
         table.querySelectorAll('tr').forEach(function (row) {
           if (row.querySelector('th') || !row.cells[iTotal]) return;
           const name = row.cells[iName].textContent.trim();
@@ -6478,6 +6500,18 @@
   const financeStore = {}; // projectId → {loaded, monthData}
   const FINANCE_COLORS = ['#1f75cb', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#ef4444', '#84cc16', '#6366f1', '#f97316'];
 
+  // Für die Fehlermeldung: Spaltenköpfe aller Tabellen der Portal-Antwort, damit unbekannte Sprachen/Layouts sichtbar werden
+  function financeHeadsSeen(htmlText) {
+    try {
+      const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+      return Array.from(doc.querySelectorAll('table')).filter(function (t) { return !t.querySelector('table'); }).map(function (t) {
+        return Array.from(t.querySelectorAll('th')).map(function (th) { return th.textContent.trim(); }).filter(Boolean).slice(0, 8).join(' | ');
+      }).filter(Boolean).join(' // ') || 'keine Tabellen';
+    } catch (e) {
+      return 'nicht lesbar';
+    }
+  }
+
   function fetchProjectFinance(projectSettings) {
     const base = getPortalBaseUrl(projectSettings);
     if (!base || !projectSettings.projectId) return Promise.reject({message: 'Portal-URL und Projekt-ID in den Einstellungen eintragen'});
@@ -6492,7 +6526,7 @@
           if (response.status !== 200) return reject({message: 'Portal antwortet mit ' + response.status});
           if (looksLikeLoginPage(response)) return reject({message: 'Portal verlangt Login'});
           const data = parseProjectFinanceFromHtml(response.responseText);
-          if (!data.hours.length) return reject({message: 'Keine Tabelle „Hours per employee“ gefunden'});
+          if (!data.hours.length) return reject({message: 'Keine Tabelle „Hours per employee“ gefunden (Spalten im Portal: ' + financeHeadsSeen(response.responseText) + ')'});
           resolve(data);
         },
         onerror: function () { reject({message: 'Netzwerkfehler'}); },
@@ -6661,18 +6695,22 @@
     return rates;
   }
 
+  let lastAdminHeads = ''; // für die Fehlermeldung, wenn eine Admin-Tabelle (andere Sprache/Spalten) nicht passt
+
   function parseAdminRateRows(htmlText) {
     const doc = new DOMParser().parseFromString(htmlText, 'text/html');
     const table = doc.querySelector('#result_list') || doc.querySelector('table');
     if (!table) return [];
     const heads = Array.from(table.querySelectorAll('thead th')).map(function (th) { return th.textContent.trim(); });
-    const iLevel = heads.findIndex(function (h) { return /^level$/i.test(h); });
-    const iRole = heads.findIndex(function (h) { return /project role|^role$/i.test(h); });
-    const iInternal = heads.findIndex(function (h) { return /internal cost/i.test(h); });
+    lastAdminHeads = heads.join(' | ');
+    const iLevel = heads.findIndex(function (h) { return /^(level|stufe)$/i.test(h); });
+    const iRole = heads.findIndex(function (h) { return /project role|projektrolle|^(role|rolle)$/i.test(h); });
+    const iInternal = heads.findIndex(function (h) { return /internal cost|interne kosten|kosten.*intern|intern.*kosten/i.test(h); });
+    const iExternal = heads.findIndex(function (h) { return /extern.*(kosten|cost|satz)|external.*(cost|rate)/i.test(h); }); // „Externer Kostensatz (€/h)“
     if (iLevel < 0 || iRole < 0 || iInternal < 0) return [];
     return Array.from(table.querySelectorAll('tbody tr')).map(function (tr) {
       const cell = function (i) { return tr.children[i] ? tr.children[i].textContent.trim() : ''; };
-      return {level: cell(iLevel), role: cell(iRole), internal: cell(iInternal)};
+      return {level: cell(iLevel), role: cell(iRole), internal: cell(iInternal), external: iExternal < 0 ? '' : cell(iExternal)};
     });
   }
 
@@ -6680,12 +6718,12 @@
     const base = getPortalBaseUrl(projectSettings);
     if (!base || !projectSettings.projectId) return Promise.reject({message: 'Portal-URL und Projekt-ID in den Einstellungen eintragen'});
     return fetchPortalPage('/management/project/detail/' + encodeURIComponent(String(projectSettings.projectId)) + '/', base).then(function (html) {
-      const adminHref = findPageLink(html, function (text) { return /django\s*admin/i.test(text); });
-      if (!adminHref) throw {message: 'Im Portal gibt es keinen „Django Admin“-Link (kein Staff-Zugang?)'};
+      const adminHref = findPageLink(html, function (text, href) { return /django[\s-]*admin/i.test(text) || /^(\/|https?:\/\/[^/]+\/)admin\/?$/i.test(href); }); // „Django Admin“ / „Django-Administration“
+      if (!adminHref) throw {message: 'Im Portal gibt es keinen „Django Admin“-/„Django-Administration“-Link (kein Staff-Zugang?)'};
       return fetchPortalPage(adminHref, base);
     }).then(function (indexHtml) {
       const listHref = findPageLink(indexHtml, function (text, href) {
-        return /role.?level/i.test(href) && !/history|\/add\/|\/\d+\//i.test(href) && /cost|rate|level/i.test(text + href);
+        return /role.?level/i.test(href) && !/history|\/add\/|\/\d+\//i.test(href) && /cost|rate|level|kosten|satz|stufe/i.test(text + href);
       });
       if (!listHref) throw {message: 'Im Admin keine Level-Kostensätze gefunden'};
       const rows = [];
@@ -6701,8 +6739,9 @@
       return loadPage(1);
     }).then(function (rows) {
       const rates = adminRatesFromRows(rows);
-      if (!Object.keys(rates).length) throw {message: 'Im Admin keine Sätze gefunden (Tabellenspalten geändert?)'};
-      return rates;
+      const external = adminRatesFromRows(rows.map(function (row) { return {level: row.level, role: row.role, internal: row.external}; })); // gleiche Zahlenlogik, Spalte „extern“
+      if (!Object.keys(rates).length) throw {message: 'Im Admin keine Sätze gefunden (Tabellenspalten: ' + (lastAdminHeads || 'keine Tabelle') + ')'};
+      return {internal: rates, external: external};
     });
   }
 
@@ -7130,6 +7169,19 @@
       return a;
     }
 
+    // Stundenzahl als Link auf dieselbe vorgefilterte Timesheet-Tabelle wie das ↗ (ohne Link: normaler Text)
+    function hoursCell(text, tsLink, name) {
+      if (!tsLink) return createTextSpan(text);
+      const a = document.createElement('a');
+      a.href = tsLink.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.className = 'ambient-fin-hours-link';
+      a.textContent = text;
+      a.title = 'Buchungen von ' + name + ' im Portal ansehen';
+      return a;
+    }
+
     // Kosten pro SP (Kosten ÷ SP der im Zeitraum geschlossenen Tickets) gegen den VP: unter dem VP ist gut, sinkend über die Zeit noch besser
     const closedTicketCache = {};
     let financeTokenToastShown = false;
@@ -7334,9 +7386,11 @@
         who.style.display = 'flex';
         who.style.flexDirection = 'column';
         row.appendChild(who);
-        [r.hours.toLocaleString('de-DE', {maximumFractionDigits: 2}), r.rate === null ? '—' : r.rate.toLocaleString('de-DE', {maximumFractionDigits: 2}), r.cost === null ? '—' : formatEuro(r.cost)].forEach(function (text) {
-          const cell = createTextSpan(text);
-          cell.className = 'num';
+        const noRate = r.rate === null && r.known;
+        [r.hours.toLocaleString('de-DE', {maximumFractionDigits: 2}), r.rate === null ? (noRate ? '⚠️ kein Satz' : '—') : r.rate.toLocaleString('de-DE', {maximumFractionDigits: 2}), r.cost === null ? '—' : formatEuro(r.cost)].forEach(function (text, i) {
+          const cell = i === 0 ? hoursCell(text, tsLink, r.name) : createTextSpan(text);
+          cell.classList.add('num');
+          if (noRate && text !== '—') cell.title = 'Für die Rolle „' + r.role + '“ ist kein ' + (mode === 'external' ? 'Tagessatz' : 'interner Satz') + ' hinterlegt (Einstellungen → Kostensätze).';
           row.appendChild(cell);
         });
         const shareCell = document.createElement('div');
@@ -7362,7 +7416,11 @@
       const notes = [];
       if (spPrice && model.total > 0) notes.push(PER_SP_HELP);
       if (!projectSettings.costPeople.length) notes.push('Keine Rollen geladen: unter Einstellungen → Kostensätze „Rollen aus Portal laden“.');
-      if (mode !== 'external' && model.rows.some(function (r) { return r.known && r.rate === null; })) notes.push('Für manche Rollen fehlt der interne Satz (Einstellungen → Kostensätze).');
+      const unrated = model.rows.filter(function (r) { return r.known && r.rate === null; });
+      if (unrated.length) { // Rolle bekannt, aber kein Satz: Kosten und Balken fehlen, daher laut sagen welche Rollen
+        const roles = Object.keys(unrated.reduce(function (m, r) { m[r.role || '?'] = true; return m; }, {}));
+        notes.push('⚠️ Kein ' + (mode === 'external' ? 'Tagessatz' : 'interner Satz') + ' für ' + roles.join(', ') + ' (' + unrated.length + ' ' + (unrated.length === 1 ? 'Person' : 'Personen') + '): deren Kosten fehlen in Summe, Tabelle und Balken. Eintragen unter Einstellungen → Kostensätze.');
+      }
       if (model.rows.some(function (r) { return !r.known && !projectSettings.costRoleOverrides[r.name]; })) notes.push('Personen ohne Rolle im Projekt: Rolle oben wählen, dann zählen sie mit.');
       if (data.portalInternalCost !== null) notes.push('Zum Abgleich: das Portal nennt interne Kosten von ' + formatEuro(data.portalInternalCost) + '.');
       notes.push('Stand ' + formatStand(store.loaded.at) + ' Uhr, Sätze und Modus aus den Einstellungen (Kostensätze).');
@@ -7605,8 +7663,8 @@
         const prevPerson = prev && prev.persons[name];
         const avg = p.hours > 0 && !p.missing ? p.cost / p.hours : null;
         [p.hours.toLocaleString('de-DE', {maximumFractionDigits: 2}), avg === null ? '—' : avg.toLocaleString('de-DE', {maximumFractionDigits: 2}), p.missing && !p.cost ? '—' : formatEuro(p.cost)].forEach(function (text, i) {
-          const cell = createTextSpan(text);
-          cell.className = 'num';
+          const cell = i === 0 ? hoursCell(text, tsLink, name) : createTextSpan(text);
+          cell.classList.add('num');
           if (i === 1 && avg !== null) cell.title = 'Blended, wenn sich das Level im Monat geändert hat';
           row.appendChild(cell);
         });
@@ -7797,8 +7855,8 @@
           else rolesLoader.progress('roles', done, total);
         }).then(function (added) {
           rolesLoader.element.remove();
+          render(); // immer neu zeichnen: die Tabelle zeigt sonst den Stand von vor dem Nachladen (auch wenn Rollen parallel von anderer Stelle kamen)
           if (added) {
-            render();
             rerenderProgressFromCache();
             document.dispatchEvent(new Event('ambient-cost-people')); // Sätze-Tabelle in den Einstellungen neu aufbauen
           }
@@ -10020,6 +10078,11 @@
       const internal = projectSettings.costMode !== 'external';
       const roles = projectSettings.costPeople.map(function (p) { return p.role; }).concat(projectSettings.costHistoryRoles).filter(function (r, i, all) { return all.indexOf(r) === i; });
       const missing = internal ? roles.filter(function (r) { return !(Number(rates[r]) > 0); }) : [];
+      const noDaily = internal ? [] : roles.filter(function (r) { // extern: Rollen mit Personen, aber ohne Tagessatz
+        const people = projectSettings.costPeople.filter(function (p) { return p.role === r; });
+        return people.length && !people.some(function (p) { return p.daily > 0; });
+      });
+      if (noDaily.length) problems.push('Externer Satz fehlt für ' + noDaily.join(', ') + '. Buchungen dieser Rollen zählen nicht in die Kosten.');
       if (!projectSettings.costPeople.length) problems.push('Keine Rollen geladen: „Rollen aus Portal laden“ klicken.');
       if (missing.length) problems.push('Interner Satz fehlt für ' + missing.join(', ') + '. Buchungen dieser Rollen zählen nicht in die Kosten.');
       if (projectSettings.spPricing && !projectSettings.spPrice) problems.push('Story-Point-basierte Abrechnung: „Verkaufspreis pro SP“ muss gepflegt sein, sonst gibt es keinen Erlös und keinen Abstand zum SP-Preis.');
@@ -10060,8 +10123,33 @@
         applyStyles(label, {flex: '1 1 auto', minWidth: '0', overflowWrap: 'anywhere', display: 'flex', flexDirection: 'column'});
         label.appendChild(createTextSpan(role));
         label.appendChild(createTextSpan(roles[role].length ? roles[role].map(function (p) { return p.name; }).filter(function (n, i, all) { return all.indexOf(n) === i; }).join(', ') : 'aus der Level-Historie', FIELD_HINT_STYLES));
-        const ext = createTextSpan(external === null ? '—' : external.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' €/h extern', FIELD_HINT_STYLES);
-        applyStyles(ext, {flex: '0 0 auto', width: '6.8rem', textAlign: 'right', whiteSpace: 'nowrap'}); // feste Spalte, kein Umbruch
+        let ext;
+        if (external === null && roles[role].length) { // Portal nennt keinen Tagessatz (Rolle nur aus dem Profil): von Hand eintragen, gilt für alle Personen der Rolle
+          ext = document.createElement('input');
+          ext.type = 'number';
+          ext.min = '0';
+          ext.step = '0.5';
+          ext.placeholder = '€/h extern';
+          ext.setAttribute('aria-label', 'Externer Stundensatz für ' + role);
+          ext.title = 'Das Portal nennt für diese Rolle keinen Tagessatz. Hier den externen €/h-Satz eintragen (Tagessatz = €/h × ' + HOURS_PER_DAY + ').';
+          ext.className = FORM_INPUT_CLASSES;
+          applyStyles(ext, EXPERIMENT_INPUT_STYLES);
+          ext.style.width = '6.8rem';
+          ext.style.flex = '0 0 auto';
+          onTyped(ext, function () {
+            const hourly = Number(ext.value);
+            const daily = ext.value !== '' && Number.isFinite(hourly) && hourly > 0 ? hourly * HOURS_PER_DAY : null;
+            projectSettings.costPeople = projectSettings.costPeople.map(function (p) { return p.role === role ? Object.assign({}, p, {daily: daily}) : p; });
+            writeProjectConfigEntry(projectSettings.projectKey, {costPeople: projectSettings.costPeople});
+            validate();
+            rerenderProgressFromCache();
+            scheduleMilestoneChipRefresh();
+            if (rescanHook) rescanHook();
+          });
+        } else {
+          ext = createTextSpan(external === null ? '—' : external.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' €/h extern', FIELD_HINT_STYLES);
+          applyStyles(ext, {flex: '0 0 auto', width: '6.8rem', textAlign: 'right', whiteSpace: 'nowrap'}); // feste Spalte, kein Umbruch
+        }
         const input = document.createElement('input');
         input.type = 'number';
         input.min = '0';
@@ -10118,12 +10206,13 @@
 
     const loadRates = document.createElement('button');
     loadRates.type = 'button';
-    loadRates.textContent = 'Interne Sätze aus Admin laden';
+    loadRates.textContent = 'Sätze aus Admin laden';
     loadRates.className = 'ambient-btn btn gl-button btn-default btn-sm';
-    loadRates.title = 'Liest die Level-Kostensätze aus dem Django-Admin des Portals (nur mit Staff-Zugang) und trägt sie für die Rollen oben ein.';
+    loadRates.title = 'Liest die Level-Kostensätze (intern und extern) aus dem Django-Admin des Portals (nur mit Staff-Zugang) und trägt sie für die Rollen oben ein. Externe Sätze nur dort, wo das Portal-Projekt keinen Tagessatz nennt.';
     loadRates.addEventListener('click', function () {
       status.textContent = 'Lade Sätze aus dem Admin …';
-      fetchAdminRates(projectSettings).then(function (adminRates) {
+      fetchAdminRates(projectSettings).then(function (admin) {
+        const adminRates = admin.internal;
         const roles = projectSettings.costPeople.map(function (p) { return p.role; }).concat(projectSettings.costHistoryRoles).filter(function (r, i, all) { return r && all.indexOf(r) === i; });
         const next = readInternalRates(projectSettings.projectKey);
         let matched = 0;
@@ -10131,12 +10220,20 @@
           if (adminRates[role] > 0) { next[role] = adminRates[role]; matched += 1; }
         });
         writeInternalRates(projectSettings.projectKey, next);
+        // externe Sätze nur dort, wo das Portal-Projekt keinen Tagessatz kennt (Personentabelle gewinnt)
+        let externalFilled = 0;
+        projectSettings.costPeople = projectSettings.costPeople.map(function (p) {
+          if (p.daily > 0 || !(admin.external[p.role] > 0)) return p;
+          externalFilled += 1;
+          return Object.assign({}, p, {daily: admin.external[p.role] * HOURS_PER_DAY});
+        });
+        if (externalFilled) writeProjectConfigEntry(projectSettings.projectKey, {costPeople: projectSettings.costPeople});
         renderTable();
         validate();
         rerenderProgressFromCache();
         scheduleMilestoneChipRefresh();
         if (rescanHook) rescanHook();
-        status.textContent = matched + ' von ' + roles.length + ' Rollen aus dem Admin eingetragen' + (matched < roles.length ? ' (Rest dort nicht gefunden, von Hand ergänzen)' : '') + '.';
+        status.textContent = matched + ' von ' + roles.length + ' Rollen aus dem Admin eingetragen' + (matched < roles.length ? ' (Rest dort nicht gefunden, von Hand ergänzen)' : '') + (externalFilled ? '; externe Sätze für ' + externalFilled + ' Personen ergänzt' : '') + '.';
       }, function (reason) {
         status.textContent = 'Fehlgeschlagen: ' + ((reason && reason.message) || 'unbekannt');
       });
