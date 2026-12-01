@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.11.19
+// @version      2026.11.20
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.11.19';
+  const SCRIPT_VERSION = '2026.11.20';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -3626,9 +3626,9 @@
   // Pro Board gepflegte verkaufte SP: [{name, sold, show}], name '' = gesamtes Projekt; kaputte Einträge fallen raus
   function normalizeMilestoneSp(raw) {
     return (Array.isArray(raw) ? raw : []).filter(function (entry) {
-      return entry && typeof entry.name === 'string' && entry.sold !== '' && Number.isFinite(Number(entry.sold));
+      return entry && typeof entry.name === 'string' && ((entry.sold !== '' && Number.isFinite(Number(entry.sold))) || Number(entry.budget) > 0); // ohne SP nur mit Budget (sold 0)
     }).map(function (entry) {
-      return {name: entry.name.trim(), sold: Number(entry.sold), show: entry.show !== false, budget: Number(entry.budget) > 0 ? Number(entry.budget) : null};
+      return {name: entry.name.trim(), sold: Number(entry.sold) || 0, show: entry.show !== false, budget: Number(entry.budget) > 0 ? Number(entry.budget) : null};
     });
   }
 
@@ -3738,11 +3738,12 @@
       fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(entry.name)).then(function (total) {
         if (chip.parentNode !== el) return; // inzwischen neu aufgebaut
         const sp = Math.round(total.sp * 10) / 10;
-        chip.classList.toggle('is-over', sp > entry.sold);
-        chip.classList.toggle('is-equal', sp === entry.sold);
-        const spText = (total.truncated ? '≥ ' : '') + sp + ' / ' + entry.sold + ' SP';
-        const baseTitle = sp + ' SP im Board (' + total.issues + ' Tickets, offen und geschlossen' + (entry.name ? '' : ', ganzes Projekt') + ') von ' + entry.sold + ' verkauften SP' +
-          (sp > entry.sold ? ': ' + Math.round((sp - entry.sold) * 10) / 10 + ' SP zu viel' :
+        const hasSold = entry.sold > 0; // Eintrag nur mit Budget: keine verkauften SP, nur die SP im Board
+        chip.classList.toggle('is-over', hasSold && sp > entry.sold);
+        chip.classList.toggle('is-equal', hasSold && sp === entry.sold);
+        const spText = (total.truncated ? '≥ ' : '') + sp + (hasSold ? ' / ' + entry.sold : '') + ' SP';
+        const baseTitle = sp + ' SP im Board (' + total.issues + ' Tickets, offen und geschlossen' + (entry.name ? '' : ', ganzes Projekt') + ')' + (hasSold ? ' von ' + entry.sold + ' verkauften SP' : '') +
+          (!hasSold ? '' : sp > entry.sold ? ': ' + Math.round((sp - entry.sold) * 10) / 10 + ' SP zu viel' :
             sp < entry.sold ? ': noch ' + Math.round((entry.sold - sp) * 10) / 10 + ' SP frei' : '') +
           (total.missing ? '. ' + total.missing + ' Tickets ohne Schätzung' : '');
         // Kosten kommen aus dem Fortschritts-Cache und trudeln nach dem Chip ein: bei jedem neuen Eintrag nachziehen
@@ -3753,7 +3754,7 @@
           let costWhy = '';
           let costRevenue = 0;
           const price = effectiveSpPrice(projectSettings);
-          if (projectSettings.costShow && isFeatureOn('milestoneCost') && (price || entry.budget) && projectSettings.costPeople.length) {
+          if (projectSettings.costShow && isFeatureOn('milestoneCost') && ((price && entry.sold > 0) || entry.budget) && projectSettings.costPeople.length) {
             const mc = milestoneCostFromCache(projectSettings, total.iids, effectiveCostMode(projectSettings));
             const allIn = !entry.name && entry.budget && chip._allCost !== undefined; // „Gesamt“ mit Budget: alle Portal-Buchungen, auch ohne Ticket
             if (mc.covered || allIn) {
@@ -10320,7 +10321,7 @@
   // Pro Board: verkaufte SP je Meilenstein pflegen (nur lokal im Browser) und einzeln ein-/ausblenden
   function createMilestoneSpSection(projectSettings) {
     const card = createPanelCard('Verkaufte SP',
-      'Pro Meilenstein oder gesamt. Der Chip hinter den Breadcrumbs vergleicht sie mit den SP im Board. Optional ein Budget in €: dann zählen die Kosten dagegen, bei „Gesamt“ inklusive aller Buchungen ohne Ticket. Nur lokal gespeichert.');
+      'Pro Meilenstein oder gesamt. Der Chip hinter den Breadcrumbs vergleicht sie mit den SP im Board. SP und Budget sind beide optional, eins von beiden genügt. Mit Budget in €: zählen die Kosten dagegen, bei „Gesamt“ inklusive aller Buchungen ohne Ticket. Nur lokal gespeichert.');
     const list = document.createElement('div');
     applyStyles(list, {display: 'flex', flexDirection: 'column', gap: '0.4rem'});
 
@@ -10361,9 +10362,9 @@
           save();
         });
         const name = createTextSpan(milestoneSpLabel(entry), {flex: '1 1 auto', minWidth: '0', overflowWrap: 'anywhere'});
-        const sold = createSoldInput('Verkaufte SP für ' + milestoneSpLabel(entry), entry.sold, function (value) {
-          if (!Number.isFinite(Number(value)) || value === '') return renderList();
-          entry.sold = Number(value);
+        const sold = createSoldInput('Verkaufte SP für ' + milestoneSpLabel(entry), entry.sold || '', function (value) {
+          if (!Number.isFinite(Number(value)) || (value === '' && !entry.budget)) return renderList();
+          entry.sold = Number(value) || 0;
           save();
         });
         const remove = document.createElement('button');
@@ -10416,7 +10417,7 @@
     const soldInput = createSoldInput('Verkaufte SP', '', function () {});
     soldInput.placeholder = 'SP';
     const budgetInput = createSoldInput('Budget in €', '', function () {});
-    budgetInput.placeholder = '€';
+    budgetInput.placeholder = 'Budget €';
     budgetInput.step = '100';
     budgetInput.style.width = '6.5rem';
     const add = document.createElement('button');
@@ -10428,13 +10429,14 @@
     add.addEventListener('click', function () {
       if (picker.disabled) return;
       const name = picker.value;
-      if (soldInput.value === '' || !Number.isFinite(Number(soldInput.value))) return;
+      const hasBudget = Number(budgetInput.value) > 0;
+      if (!Number.isFinite(Number(soldInput.value)) || (soldInput.value === '' && !hasBudget)) return; // SP darf fehlen, wenn ein Budget da ist
       const existing = projectSettings.milestoneSp.filter(function (entry) { return entry.name === name; })[0];
       if (existing) {
-        existing.sold = Number(soldInput.value);
-        if (Number(budgetInput.value) > 0) existing.budget = Number(budgetInput.value);
+        if (soldInput.value !== '') existing.sold = Number(soldInput.value);
+        if (hasBudget) existing.budget = Number(budgetInput.value);
       } else {
-        projectSettings.milestoneSp.push({name: name, sold: Number(soldInput.value), show: true, budget: Number(budgetInput.value) > 0 ? Number(budgetInput.value) : null});
+        projectSettings.milestoneSp.push({name: name, sold: Number(soldInput.value) || 0, show: true, budget: hasBudget ? Number(budgetInput.value) : null});
       }
       soldInput.value = '';
       budgetInput.value = '';
