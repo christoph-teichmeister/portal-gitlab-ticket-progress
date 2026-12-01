@@ -22,7 +22,7 @@ const names = ['parseVersionSegments', 'isRemoteVersionGreater', 'formatDuration
   'normalizeListNameForMatching', 'normalizeLabelNameForMatching', 'parseTicketActions', 'assigneeSortKey', 'planReorder',
   'parseLooseNumber', 'extractHourNumber', 'computeEnteredAt', 'parseEstimatePatterns', 'parseEstimate', 'relativeLuminance',
   'parseCssColorToRgb', 'getContrastTextColor', 'formatBookedHoursDisplay', 'isNumericId',
-  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'mapApiProgress', 'normalizeMilestoneSp', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
+  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'mapApiProgress', 'normalizeMilestoneSp', 'percentOf', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
 const isExp = function () { return false; };
 const patternsStart = source.indexOf('  const DEFAULT_ESTIMATE_PATTERNS');
 const defaultPatterns = source.slice(patternsStart, source.indexOf(';\n', patternsStart) + 1);
@@ -205,12 +205,14 @@ console.log('mapApiProgress ok');
 
 // Meilenstein-SP: kaputte Einträge fallen raus, „nur Board-Filter“ zeigt nur den gefilterten Meilenstein
 {
-  const entries = f.normalizeMilestoneSp([{name: ' M1 ', sold: '10'}, {name: 'M2', sold: 5, show: false}, {name: '', sold: 20}, {name: 'M3', sold: 'x'}, {name: 'M4', sold: ''}, null]);
-  assert.deepStrictEqual(entries, [{name: 'M1', sold: 10, show: true}, {name: 'M2', sold: 5, show: false}, {name: '', sold: 20, show: true}]);
+  const entries = f.normalizeMilestoneSp([{name: ' M1 ', sold: '10', budget: '5000'}, {name: 'M2', sold: 5, show: false}, {name: '', sold: 20}, {name: 'M3', sold: 'x'}, {name: 'M4', sold: ''}, null]);
+  assert.deepStrictEqual(entries, [{name: 'M1', sold: 10, show: true, budget: 5000}, {name: 'M2', sold: 5, show: false, budget: null}, {name: '', sold: 20, show: true, budget: null}]);
   assert.deepStrictEqual(f.normalizeMilestoneSp('kaputt'), []);
   assert.deepStrictEqual(f.milestoneSpToShow(entries, '', false).map(function (e) { return e.name; }), ['M1', '']);
   assert.deepStrictEqual(f.milestoneSpToShow(entries, '?milestone_title=M1', true).map(function (e) { return e.name; }), ['M1', '']);
   assert.deepStrictEqual(f.milestoneSpToShow(entries, '?milestone_title=M9', true).map(function (e) { return e.name; }), ['']);
+  assert.strictEqual(f.percentOf(21, 44), ' (48 %)');
+  assert.strictEqual(f.percentOf(5, 0), '');
   assert.strictEqual(f.milestoneSpQuery('Sprint 1'), 'milestone=Sprint%201&state=all');
   assert.strictEqual(f.milestoneSpQuery(''), 'state=all');
 }

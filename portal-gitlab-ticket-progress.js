@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.11.17
+// @version      2026.11.18
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.11.17';
+  const SCRIPT_VERSION = '2026.11.18';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -3628,7 +3628,7 @@
     return (Array.isArray(raw) ? raw : []).filter(function (entry) {
       return entry && typeof entry.name === 'string' && entry.sold !== '' && Number.isFinite(Number(entry.sold));
     }).map(function (entry) {
-      return {name: entry.name.trim(), sold: Number(entry.sold), show: entry.show !== false};
+      return {name: entry.name.trim(), sold: Number(entry.sold), show: entry.show !== false, budget: Number(entry.budget) > 0 ? Number(entry.budget) : null};
     });
   }
 
@@ -3675,6 +3675,24 @@
       cost += computeTicketCost(data.hoursByEmployee, projectSettings.costPeople, rates, mode || 'internal').cost;
     });
     return {cost: cost, covered: Object.keys(seen).length};
+  }
+
+  // „ (48 %)“ für x von y; leer ohne Nenner
+  function percentOf(part, whole) {
+    return whole > 0 ? ' (' + Math.round(part / whole * 100) + ' %)' : '';
+  }
+
+  // Gesamtkosten des Projekts laut Portal (alle Buchungen, auch ohne Ticket), 30 min gecacht im financeStore
+  function fetchProjectTotalCost(projectSettings) {
+    const store = financeStore[projectSettings.projectId] || (financeStore[projectSettings.projectId] = {loaded: null, monthData: null});
+    const finance = store.loaded && Date.now() - store.loaded.at < FINANCE_CACHE_MS ? Promise.resolve(store.loaded.data) : fetchProjectFinance(projectSettings).then(function (data) {
+      store.loaded = {data: data, at: Date.now()};
+      return data;
+    });
+    return finance.then(function (data) {
+      const mode = financeCostMode(projectSettings, Boolean(data.quota));
+      return buildFinanceRows(data.hours, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), mode).total;
+    });
   }
 
   function milestoneSpLabel(entry) {
@@ -3731,16 +3749,24 @@
           let costText = '';
           let costTitle = '';
           let costCost = 0;
+          let costWhy = '';
           let costRevenue = 0;
-          if (projectSettings.costShow && isFeatureOn('milestoneCost') && effectiveSpPrice(projectSettings) && projectSettings.costPeople.length) {
+          const price = effectiveSpPrice(projectSettings);
+          if (projectSettings.costShow && isFeatureOn('milestoneCost') && (price || entry.budget) && projectSettings.costPeople.length) {
             const mc = milestoneCostFromCache(projectSettings, total.iids, effectiveCostMode(projectSettings));
-            if (mc.covered) {
-              const revenue = entry.sold * effectiveSpPrice(projectSettings);
-              costCost = mc.cost;
-              costRevenue = revenue;
-              costText = (projectSettings.costSplit ? formatEuro(mc.cost) + ' / ' + formatEuro(revenue) : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(revenue - mc.cost));
-              costTitle = '. Kosten bisher (' + (effectiveCostMode(projectSettings) === 'external' ? 'extern' : 'intern') + ') ' + formatEuro(mc.cost) + ' von ' + formatEuro(revenue) + ' Erlös (' + marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(revenue - mc.cost) +
-                '), aus den Buchungen von ' + mc.covered + ' von ' + total.issues + ' Tickets, deren Fortschritt geladen ist';
+            const allIn = !entry.name && entry.budget && chip._allCost !== undefined; // „Gesamt“ mit Budget: alle Portal-Buchungen, auch ohne Ticket
+            if (mc.covered || allIn) {
+              const spent = allIn ? chip._allCost : mc.cost;
+              const target = entry.budget || entry.sold * price; // Budget schlägt Erlös aus verkauften SP
+              costCost = spent;
+              costRevenue = target;
+              costWhy = entry.budget ? 'Budget ' + formatEuro(entry.budget) + ' (von dir pro Eintrag in den Einstellungen unter „Verkaufte SP“ eingetragen). Gebucht: ' + formatEuro(spent) + (allIn ? ' aus allen Portal-Buchungen des Projekts, auch ohne Ticket' + (mc.covered ? '; davon \uD83C\uDFAB ' + formatEuro(mc.cost) + ' auf Tickets (' + mc.covered + ' von ' + total.issues + ' Tickets mit geladenen Buchungen).' : '.') : ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins; Buchungen ohne Ticket sind nicht dabei.' : '.')) :
+                'Erlös ' + formatEuro(target) + ' = ' + entry.sold + ' verkaufte SP × ' + formatEuro(price) + ' Verkaufspreis pro SP (VP, aus den Einstellungen). Gebucht: ' + formatEuro(spent) + ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins.' : '.');
+              const ticketPart = allIn && mc.covered ? ' (\uD83C\uDFAB ' + (mc.covered < total.issues ? '≥ ' : '') + formatEuro(mc.cost) + ')' : ''; // 🎫 = davon auf Tickets gebucht
+              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
+              costTitle = '. Kosten bisher (' + (effectiveCostMode(projectSettings) === 'external' ? 'extern' : 'intern') + ') ' + formatEuro(spent) + ' von ' + formatEuro(target) + (entry.budget ? ' Budget' : ' Erlös') +
+                (allIn ? ', aus allen Portal-Buchungen des Projekts (auch ohne Ticket)' : ' (' + marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent) +
+                '), aus den Buchungen von ' + mc.covered + ' von ' + total.issues + ' Tickets, deren Fortschritt geladen ist' + (entry.budget ? '; Buchungen ohne Ticket sind nicht dabei' : ''));
             }
           }
           // zwei Segmente wie ein GitLab-Badge: Name, SP, (Kosten mit Ampel-Hintergrund)
@@ -3754,12 +3780,19 @@
           if (costText) {
             const figure = createTextSpan(costText);
             figure.className = 'ambient-ms-part ambient-ms-cost ' + costTone(costCost, costRevenue);
+            figure.title = costWhy;
             chip.appendChild(figure);
           }
           chip.title = baseTitle + costTitle + '. Klick: neu laden.';
         };
         milestoneChips.push(chip);
         chip._ambientUpdate();
+        if (!entry.name && entry.budget && projectSettings.costShow && isFeatureOn('milestoneCost')) {
+          fetchProjectTotalCost(projectSettings).then(function (cost) {
+            chip._allCost = cost;
+            chip._ambientUpdate();
+          }).catch(function (err) { warn('Gesamtkosten für das Budget nicht ladbar:', err); });
+        }
       }).catch(function (err) {
         warn('Meilenstein-SP fehlgeschlagen:', err);
         if (chip.parentNode === el) { chip.textContent = ''; const failed = createTextSpan(milestoneSpLabel(entry) + ': ?'); failed.className = 'ambient-ms-part ambient-ms-name'; chip.appendChild(failed); }
@@ -10283,7 +10316,7 @@
   // Pro Board: verkaufte SP je Meilenstein pflegen (nur lokal im Browser) und einzeln ein-/ausblenden
   function createMilestoneSpSection(projectSettings) {
     const card = createPanelCard('Verkaufte SP',
-      'Pro Meilenstein oder gesamt. Der Chip hinter den Breadcrumbs vergleicht sie mit den SP im Board. Nur lokal gespeichert.');
+      'Pro Meilenstein oder gesamt. Der Chip hinter den Breadcrumbs vergleicht sie mit den SP im Board. Optional ein Budget in €: dann zählen die Kosten dagegen, bei „Gesamt“ inklusive aller Buchungen ohne Ticket. Nur lokal gespeichert.');
     const list = document.createElement('div');
     applyStyles(list, {display: 'flex', flexDirection: 'column', gap: '0.4rem'});
 
@@ -10341,7 +10374,15 @@
           renderList();
           renderPicker();
         });
-        [show, name, sold, createTextSpan('SP', FIELD_HINT_STYLES), remove].forEach(function (el) { row.appendChild(el); });
+        const budget = createSoldInput('Budget in € für ' + milestoneSpLabel(entry), entry.budget || '', function (value) {
+          if (value !== '' && !(Number(value) > 0)) return renderList();
+          entry.budget = value === '' ? null : Number(value);
+          save();
+        });
+        budget.step = '100';
+        budget.style.width = '6.5rem';
+        budget.placeholder = 'Budget';
+        [show, name, sold, createTextSpan('SP', FIELD_HINT_STYLES), budget, createTextSpan('€', FIELD_HINT_STYLES), remove].forEach(function (el) { row.appendChild(el); });
         list.appendChild(row);
       });
     }
@@ -10370,6 +10411,10 @@
     }
     const soldInput = createSoldInput('Verkaufte SP', '', function () {});
     soldInput.placeholder = 'SP';
+    const budgetInput = createSoldInput('Budget in €', '', function () {});
+    budgetInput.placeholder = '€';
+    budgetInput.step = '100';
+    budgetInput.style.width = '6.5rem';
     const add = document.createElement('button');
     add.type = 'button';
     add.textContent = '+';
@@ -10383,18 +10428,22 @@
       const existing = projectSettings.milestoneSp.filter(function (entry) { return entry.name === name; })[0];
       if (existing) {
         existing.sold = Number(soldInput.value);
+        if (Number(budgetInput.value) > 0) existing.budget = Number(budgetInput.value);
       } else {
-        projectSettings.milestoneSp.push({name: name, sold: Number(soldInput.value), show: true});
+        projectSettings.milestoneSp.push({name: name, sold: Number(soldInput.value), show: true, budget: Number(budgetInput.value) > 0 ? Number(budgetInput.value) : null});
       }
       soldInput.value = '';
+      budgetInput.value = '';
       save();
       renderList();
       renderPicker();
     });
-    soldInput.addEventListener('keydown', function (event) { // Enter im SP-Feld = Hinzufügen
-      if (event.key === 'Enter') add.click();
+    [soldInput, budgetInput].forEach(function (input) {
+      input.addEventListener('keydown', function (event) { // Enter im SP-/Budget-Feld = Hinzufügen
+        if (event.key === 'Enter') add.click();
+      });
     });
-    [pickerSlot, soldInput, add].forEach(function (el) { addRow.appendChild(el); });
+    [pickerSlot, soldInput, budgetInput, add].forEach(function (el) { addRow.appendChild(el); });
 
     const filterOnly = makeSwitch('Nur Chip des gefilterten Meilensteins', projectSettings.milestoneSpFilterOnly, function (value) {
       projectSettings.milestoneSpFilterOnly = value;
