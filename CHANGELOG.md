@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.11.18
+
+- Meilenstein-Chip zeigt den Kostenanteil in Prozent („5.496 € / 39.600 € (14 %)“).
+- Neu: pro Eintrag unter „Verkaufte SP“ ein optionales Budget in €. Der Kostenanteil im Chip läuft dann gegen das Budget (statt SP × VP). Beim Eintrag „Gesamt“ zeigt der Chip „alle Buchungen (🎫 davon auf Tickets) / Budget“: alle Portal-Buchungen des Projekts, auch die ohne Ticket; bei Meilensteinen nur Ticket-Buchungen, weil sich Buchungen ohne Ticket keinem Meilenstein zuordnen lassen.
+
 ## 2026.11.17
 
 - Kosten rechnen jetzt standardmäßig mit externen Sätzen (Tagessatz ÷ 8), nach dem Stakeholder-Feedback: so lassen sich die Kosten pro Story Point direkt mit dem Verkaufspreis pro SP vergleichen. Der Schalter „Mit externen Sätzen rechnen“ bleibt pro Board; bereits gespeicherte interne Boards bleiben intern.
