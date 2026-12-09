@@ -1,8 +1,12 @@
 # Changelog
 
-## 2026.12.1
+## 2026.12.2
 
 - Deutlich schnelleres Neuladen großer Boards (Strg+R, Scrollen lief vorher kaum): Messungen von Style und Größe (Split-Labels, Spalten-Header, Farbe der Ticket-Nummer) laufen gebündelt vor den Änderungen am DOM statt je Label oder Karte, die ein komplettes Layout erzwangen. Scans laufen zudem höchstens alle 0,4 s und im Leerlauf des Browsers. Keine Funktion entfällt.
+
+## 2026.12.1
+
+- Karten-Footer: Der Meilenstein zeigt nur noch die Raute (Name im Tooltip), damit Uhr- und Lebenszeichen-Werte auch bei langen Zeilen sichtbar bleiben. Meilenstein-, Uhr- und Lebenszeichen-Icon sitzen auf einer Linie.
 
 ## 2026.11.23
 
