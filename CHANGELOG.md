@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.1
+
+- Karten-Footer: Der Meilenstein zeigt nur noch die Raute (Name im Tooltip), damit Uhr- und Lebenszeichen-Werte auch bei langen Zeilen sichtbar bleiben. Meilenstein-, Uhr- und Lebenszeichen-Icon sitzen auf einer Linie.
+
 ## 2026.11.23
 
 - Der Admin-Button („Sätze aus Admin laden“) holt auch den „Externen Kostensatz (€/h)“ und trägt ihn für Rollen ein, zu denen das Portal-Projekt keinen Tagessatz nennt (z. B. Cloud Engineering, Proxy-PO). Tagessätze aus der Projekttabelle bleiben unangetastet.
