@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.11.23
+// @version      2026.12.1
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.11.23';
+  const SCRIPT_VERSION = '2026.12.1';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -807,6 +807,7 @@
   const MR_LIST_CACHE_TTL_MS = 5 * 60 * 1000; // in-memory, kein localStorage nötig
   const COLUMN_AGE_CACHE_TTL_MS = 5 * 60 * 1000;
   const SCAN_DEBOUNCE_MS = 150;
+  const SCAN_MIN_GAP_MS = 400; // beim Laden mutiert GitLab das DOM ständig: höchstens ein Scan in diesem Abstand
   const NEGATIVE_CACHE_MS = 30 * 1000; // nach Fehlern nicht sofort neu anfragen
   const MAX_FETCH_RETRIES = 3;
   const PORTAL_REQUEST_TIMEOUT_MS = 15 * 1000;
@@ -2500,8 +2501,10 @@
 
   // Einblend-Animation (Animation neu starten, falls das Element sie schon trägt)
   function fadeIn(el) {
-    el.classList.remove('ambient-fade-in');
-    void el.offsetWidth;
+    if (el.classList.contains('ambient-fade-in')) { // Neustart nur nötig, wenn schon aktiv; sonst erzwingt der Reflow ein Layout
+      el.classList.remove('ambient-fade-in');
+      void el.offsetWidth;
+    }
     el.classList.add('ambient-fade-in');
   }
 
@@ -2959,6 +2962,15 @@
   // Schrift der Issue-ID (#1234) übernehmen, damit MR-ID und Verweildauer identisch aussehen
   let issueNumberFontStylesCache = null; // gilt für einen Scan-Durchlauf, vermeidet getComputedStyle pro Karte
 
+  // Farbe der Issue-ID: getComputedStyle kostet auf großen Boards nach jeder DOM-Änderung ein volles Style-Recalc (~60 ms),
+  // daher einmal je Scan statt je Karte und Feature
+  let cardNumberColorCache = null;
+  function getCardNumberColor(numberElem) {
+    if (!numberElem) return 'inherit';
+    if (cardNumberColorCache === null) cardNumberColorCache = getComputedStyle(numberElem).color;
+    return cardNumberColorCache;
+  }
+
   function getIssueNumberFontStyles(footer) {
     if (issueNumberFontStylesCache) return Object.assign({}, issueNumberFontStylesCache);
     const numberText = footer && footer.querySelector(SEL.cardNumberText);
@@ -3041,7 +3053,7 @@
         height: '20px',
         marginLeft: '6px',
         whiteSpace: 'nowrap',
-        color: numberElem ? getComputedStyle(numberElem).color : 'inherit',
+        color: getCardNumberColor(numberElem),
         opacity: '1'
       });
       const icon = document.createElement('span');
@@ -3193,7 +3205,7 @@
         height: '20px',
         position: 'relative', // position + z-index: GitLabs unsichtbarer Karten-Link (a.board-card-button) fängt sonst Hover und Klick ab
         zIndex: '25',
-        color: numberElem ? getComputedStyle(numberElem).color : 'inherit'
+        color: getCardNumberColor(numberElem)
       });
       const chip = document.createElement('button');
       chip.type = 'button';
@@ -3565,7 +3577,7 @@
   }
 
   // „Σ 13 SP“ neben GitLabs Zähler; Label-Spalten und Closed, Open nicht
-  function updateColumnSp(boardListElem, header, projectSettings) {
+  function updateColumnSp(boardListElem, header, projectSettings, headerVertical) {
     const countBadge = header.querySelector(SEL.issueCountBadge);
     if (!countBadge) return;
     let el = countBadge.querySelector('.ambient-column-sp');
@@ -3573,7 +3585,7 @@
     const isClosed = !columnLabel &&
       /^(closed|geschlossen)$/.test(normalizeListNameForMatching(getListNameFromBoardListElem(boardListElem, header)));
     // eingeklappt ist die Spalte nur ~40px breit, der Chip ragt dort heraus → ausblenden (bei Aufklappen neu aufgebaut)
-    if (!isFeatureOn('columnSp') || !projectSettings.projectPath || (!columnLabel && !isClosed) || isVerticalText(header)) {
+    if (!isFeatureOn('columnSp') || !projectSettings.projectPath || (!columnLabel && !isClosed) || (headerVertical === undefined ? isVerticalText(header) : headerVertical)) {
       if (el) el.remove();
       return;
     }
@@ -3905,7 +3917,7 @@
       );
     }
     const numberElem = footer.querySelector(SEL.cardNumber);
-    const matchedColor = numberElem ? getComputedStyle(numberElem).color : 'inherit';
+    const matchedColor = getCardNumberColor(numberElem);
     const allMerged = matches.every(function (m) { return m.state === 'merged'; });
     const badgeColor = allMerged ? '#8e8e93' : matchedColor;
 
@@ -5005,12 +5017,30 @@
     return 'rgb(' + c.r + ', ' + c.g + ', ' + c.b + ')';
   }
 
-  function createSplitLabel(labelElem, scope, name) {
-    const color = getLabelColor(labelElem);
+  // Nur Lesezugriffe (getComputedStyle, Höhe): vorab für alle Labels, damit zwischen den Messungen kein DOM verändert
+  // und dadurch kein Layout pro Label erzwungen wird (bei 100+ Karten sonst Sekunden)
+  function measureSplitLabel(labelElem) {
     const textElem = labelElem.querySelector('.gl-label-text') || labelElem;
     const font = getComputedStyle(textElem);
     const originalStyle = getComputedStyle(labelElem);
-    const originalHeight = labelElem.getBoundingClientRect().height; // vor dem Ausblenden messen
+    return {
+      color: getLabelColor(labelElem),
+      fontFamily: font.fontFamily,
+      fontSize: font.fontSize,
+      fontWeight: font.fontWeight,
+      lineHeight: font.lineHeight,
+      verticalAlign: originalStyle.verticalAlign,
+      margin: originalStyle.margin,
+      height: labelElem.getBoundingClientRect().height // vor dem Ausblenden messen
+    };
+  }
+
+  function createSplitLabel(labelElem, scope, name, measured) {
+    const m = measured || measureSplitLabel(labelElem);
+    const color = m.color;
+    const font = m;
+    const originalStyle = m;
+    const originalHeight = m.height;
     const el = document.createElement('span');
     el.className = 'ambient-split-label';
     el.setAttribute('role', 'link');
@@ -5114,9 +5144,17 @@
   }
 
   function applySplitLabels(cardElem) {
+    // Eingeklappt ist immer die ganze Spalte: Prüfung einmal je Board-Liste statt je Label (getComputedStyle + closest)
+    const verticalByList = new Map();
+    function isVerticalCached(labelElem) {
+      const list = labelElem.closest(SEL.boardList);
+      if (!list) return isVerticalText(labelElem);
+      if (!verticalByList.has(list)) verticalByList.set(list, isVerticalText(labelElem));
+      return verticalByList.get(list);
+    }
     // Spalte wurde eingeklappt: Split-Label wieder entfernen, das Original wird sichtbar
     cardElem.querySelectorAll(SEL.cardLabel + '[data-ambient-split="1"]').forEach(function (labelElem) {
-      if (!isVerticalText(labelElem)) return;
+      if (!isVerticalCached(labelElem)) return;
       const sibling = labelElem.nextElementSibling;
       if (sibling && sibling.classList.contains('ambient-split-label')) sibling.remove();
       labelElem.removeAttribute('data-ambient-split');
@@ -5126,28 +5164,48 @@
       const prev = el.previousElementSibling;
       if (!prev || prev.getAttribute('data-ambient-split') !== '1' || !prev.isConnected) el.remove();
     });
+    // Phase 1: alles messen (nur lesen), Phase 2: Labels bauen und einfügen (nur schreiben)
+    const pending = [];
     cardElem.querySelectorAll(SEL.cardLabel + ':not([data-ambient-split])').forEach(function (labelElem) {
       // Dropdowns, Filterleiste: dort bleibt GitLabs Original (Auswahl/Filter funktionieren darüber)
-      if (labelElem.closest(SPLIT_LABEL_EXCLUDED) || isVerticalText(labelElem)) return;
+      if (labelElem.closest(SPLIT_LABEL_EXCLUDED) || isVerticalCached(labelElem)) return;
       const match = normalizeWhitespace(labelElem.textContent).match(SPLIT_LABEL_PATTERN);
-      if (!match) {
-        labelElem.setAttribute('data-ambient-split', '0'); // kein Scoped Label → nicht erneut prüfen
+      if (match) pending.push({elem: labelElem, scope: match[1], name: match[2].trim(), measured: measureSplitLabel(labelElem)});
+      else pending.push({elem: labelElem});
+    });
+    pending.forEach(function (item) {
+      if (!item.scope) {
+        item.elem.setAttribute('data-ambient-split', '0'); // kein Scoped Label → nicht erneut prüfen
         return;
       }
-      labelElem.after(createSplitLabel(labelElem, match[1], match[2].trim()));
-      labelElem.setAttribute('data-ambient-split', '1');
+      item.elem.after(createSplitLabel(item.elem, item.scope, item.name, item.measured));
+      item.elem.setAttribute('data-ambient-split', '1');
     });
-    cardElem.querySelectorAll(SEL.boardListHeader + ' .ambient-split-label').forEach(fitSplitLabel);
+    fitSplitLabels(cardElem.querySelectorAll(SEL.boardListHeader + ' .ambient-split-label'));
   }
 
   // Reicht der Platz im Spalten-Header nicht, fällt der Scope-Teil („Workflow") weg, damit mehr vom Namen
   // sichtbar bleibt (der volle Text steht im Tooltip)
   function fitSplitLabel(el) {
-    const left = el.firstElementChild;
-    const right = el.children[1];
-    if (!left || !right) return;
-    left.style.display = ''; // erst mit Scope probieren
-    if (right.scrollWidth > right.clientWidth + 1) left.style.display = 'none';
+    fitSplitLabels([el]);
+  }
+
+  // In Phasen (lesen, zurücksetzen, lesen, setzen), damit nicht je Header ein Layout erzwungen wird
+  function fitSplitLabels(list) {
+    const items = Array.prototype.filter.call(list, function (el) {
+      return el.firstElementChild && el.children[1];
+    }).map(function (el) { return {el: el, width: el.clientWidth}; }).filter(function (item) {
+      return item.el._ambientFitWidth !== item.width; // Breite unverändert: kein erneutes Messen
+    });
+    items.forEach(function (item) {
+      item.el._ambientFitWidth = item.width;
+      item.el.firstElementChild.style.display = ''; // erst mit Scope probieren
+    });
+    const overflowing = items.filter(function (item) {
+      const right = item.el.children[1];
+      return right.scrollWidth > right.clientWidth + 1;
+    });
+    overflowing.forEach(function (item) { item.el.firstElementChild.style.display = 'none'; });
   }
 
   function removeSplitLabels() {
@@ -5161,6 +5219,7 @@
   function scanBoard(projectSettings) {
     scanRunCounter += 1;
     issueNumberFontStylesCache = null;
+    cardNumberColorCache = null;
 
     const rootBoardsApp = document.querySelector(SEL.boardsApp);
     if (!rootBoardsApp) {
@@ -5195,6 +5254,13 @@
     let newFetchesThisScan = 0;
     let limitReached = false;
 
+    // Alle Style-Lesezugriffe vor den Schreibzugriffen der Schleife (sonst Style-Recalc pro Spalte)
+    const verticalHeaders = new Map();
+    for (let vi = 0; vi < boardLists.length; vi++) {
+      const vh = getBoardListHeaderElement(boardLists[vi]);
+      if (vh) verticalHeaders.set(vh, isVerticalText(vh));
+    }
+
     for (let li = 0; li < boardLists.length; li++) {
       if (limitReached) break;
       const boardListElem = boardLists[li];
@@ -5205,7 +5271,7 @@
       const columnLabelText = getColumnLabelText(boardListElem, header);
       if (columnLabelText) boardColumnLabelSet[normalizeLabelNameForMatching(columnLabelText)] = true;
 
-      if (header) updateColumnSp(boardListElem, header, projectSettings);
+      if (header) updateColumnSp(boardListElem, header, projectSettings, verticalHeaders.get(header));
       if (listName && header) {
         ensureListSelectionCheckbox(
           header,
@@ -10920,13 +10986,25 @@
     }
 
     let scanTimer = null;
+    let lastScanEnd = 0;
+    let lastScanDuration = 0;
 
     function scheduleScan() {
       if (scanTimer || boardDragging) return; // während des Ziehens nicht scannen (Ghost-Nodes), dragend holt nach
+      // Abstand zum letzten Scan, mindestens das Vierfache seiner Dauer: ein teurer Scan lässt dem Browser Luft zum Rendern
+      const gap = Math.max(SCAN_MIN_GAP_MS, lastScanDuration * 4);
+      const wait = Math.max(SCAN_DEBOUNCE_MS, lastScanEnd + gap - Date.now());
       scanTimer = setTimeout(function () {
         scanTimer = null;
-        runScans();
-      }, SCAN_DEBOUNCE_MS);
+        const run = function () {
+          const start = Date.now();
+          runScans();
+          lastScanDuration = Date.now() - start;
+          lastScanEnd = Date.now();
+        };
+        if (window.requestIdleCallback) window.requestIdleCallback(run, {timeout: 1000}); // nach dem Paint statt mitten im Rendern
+        else run();
+      }, wait);
     }
 
     rescanHook = scheduleScan;
