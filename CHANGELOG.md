@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.12.2
+
+- Kosten pro SP zählen auch offene Tickets mit dem Label deiner inoffiziellen Closed-Spalte (z. B. „Closed this sprint“) als fertig, nicht nur geschlossene. Das Label trägst du pro Board unter „Board-Darstellung → Inoffizielle Closed-Spalte“ ein; als Datum gilt das letzte Update des Tickets. Wirkt auf die Kachel „Kosten pro SP“, „Nicht zugeordnet“ und den Monatstrend.
+- Die Chips hinter den Breadcrumbs zeigen die Kosten pro SP („Ø 1,2k €/SP“, Ampel gegen den VP) als eigenes Segment, je Meilenstein und für „Gesamt“.
+- Meilenstein-Chips zeigen zusätzlich „Voll“-Kosten pro SP: alle Projektkosten im Zeitraum des Meilensteins (Start- bis Fälligkeitsdatum aus GitLab, höchstens bis heute; auch PO, SCRUM, Meetings) ÷ fertige SP im selben Zeitraum von Tickets dieses Meilensteins und ohne Meilenstein (andere Meilensteine zählen in ihr eigenes Budget), z. B. „Ø 275 € · Voll 1,4k €/SP“, Ampel gegen den VP. Ohne Startdatum am Meilenstein zeigt der Chip nur die Ticket-Zahl, der Tooltip nennt den Grund.
+- Finanz-Dashboard mit Reitern „Kosten“ und „Burn-up“. Das Burn-up zeigt je Meilenstein (oder „Gesamt“) die fertigen SP pro Woche gegen den Scope (verkaufte SP), mit Plan-Linie (Start bis Fälligkeit des Meilensteins), Prognose aus dem Tempo der letzten 5 Wochen, Zieldatum und dem Tag, an dem das Budget leer ist, dazu Kacheln für Fertig/Scope, Verbleibend, Tempo und Fertig-Datum. Tickets mit dem Label „PO Review“ erscheinen orange: die Linie springt um deren SP, die Prognose läuft von dort weiter (Kachel „In PO Review“). Bei einer Gen zeigt das Burn-up beide Budget-Grenzen: das Ende von Budget bzw. Erlös der Gen und das des Gesamtbudgets (Eintrag „Gesamt“ mit Budget), je als Kachel und senkrechte Linie.
+- Overhead-Faktor: Tickets tragen nur einen Teil der Projektkosten (PO, SCRUM, Meetings kommen dazu). Die Erlös-Grenze auf Karten („741 € / 200 €“) und im Spalten-Header wird deshalb durch den Faktor Voll-€/SP ÷ Ticket-€/SP geteilt, den die Gen-Chips berechnen. Der Tooltip nennt Erlös und Faktor; ohne berechneten Faktor bleibt alles wie vorher.
+- Spalten-Header in zwei Zeilen, sobald Σ SP oder Median-Alter dabei sind: oben der volle Spaltenname, darunter Alter, SP, Kosten, Zähler und Buttons. Vorher blieb vom Namen bei langen Kostenwerten nur „PO…“ übrig. Eingeklappte Spalten zeigen das Alter ohne Uhr-Icon unter dem Namen, nicht mehr abgeschnitten.
+- Ticketdetail (Seite und Board-Drawer): Der Fortschrittsbalken zeigt dieselben Geldgrenzen wie die Karte („741 € / 200 €“, Break-even-Marke, Tooltip mit Overhead-Faktor). Die SP kommen aus dem Titel des Tickets.
+- Chips kompakter: Beträge als „46,9k / 97,2k € (48 %)“, der Ticket-Anteil und Warntexte stehen nur noch im Tooltip (⚠️ = Zahl unvollständig, 🎫 = nur Ticket-Buchungen).
+
 ## 2026.12.1
 
 - Karten-Footer: Der Meilenstein zeigt nur noch die Raute (Name im Tooltip), damit Uhr- und Lebenszeichen-Werte auch bei langen Zeilen sichtbar bleiben. Meilenstein-, Uhr- und Lebenszeichen-Icon sitzen auf einer Linie.

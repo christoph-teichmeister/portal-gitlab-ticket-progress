@@ -22,13 +22,13 @@ const names = ['parseVersionSegments', 'isRemoteVersionGreater', 'formatDuration
   'normalizeListNameForMatching', 'normalizeLabelNameForMatching', 'parseTicketActions', 'assigneeSortKey', 'planReorder',
   'parseLooseNumber', 'extractHourNumber', 'computeEnteredAt', 'parseEstimatePatterns', 'parseEstimate', 'relativeLuminance',
   'parseCssColorToRgb', 'getContrastTextColor', 'formatBookedHoursDisplay', 'isNumericId',
-  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'mapApiProgress', 'normalizeMilestoneSp', 'percentOf', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
+  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'parseDoneLabels', 'mapApiProgress', 'normalizeMilestoneSp', 'percentOf', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'costInWindow', 'burnupSeries', 'burnupForecast', 'budgetEndTs', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
 const isExp = function () { return false; };
 const patternsStart = source.indexOf('  const DEFAULT_ESTIMATE_PATTERNS');
 const defaultPatterns = source.slice(patternsStart, source.indexOf(';\n', patternsStart) + 1);
 const filterStart = source.indexOf('  const BOARD_FILTER_TO_API');
 const boardFilterMap = source.slice(filterStart, source.indexOf('};\n', filterStart) + 2);
-const code = 'const ACTIVITY_FRESH_MS = 3 * 86400000; const ACTIVITY_STALE_MS = 7 * 86400000; const CLOSED_DAYS_DEFAULT = 28; const CLOSED_DAYS_MAX = 40; const MAX_HOURS_VALUE = 100000; const COLUMN_BLIP_MS = 15 * 60 * 1000; const MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]; const ACTIVITY_BOOKINGS_MAX = 8; const HOURS_PER_DAY = 8; const WARN_PCT = 80; const DEFAULT_HOURS_PER_SP = 8;\n' + defaultPatterns + '\n' + boardFilterMap + '\n' + names.map(extract).join('\n') + '\nreturn {DEFAULT_ESTIMATE_PATTERNS,' + names.join(',') + '};';
+const code = 'const DAY_MS = 86400000; const ACTIVITY_FRESH_MS = 3 * 86400000; const ACTIVITY_STALE_MS = 7 * 86400000; const CLOSED_DAYS_DEFAULT = 28; const CLOSED_DAYS_MAX = 40; const MAX_HOURS_VALUE = 100000; const COLUMN_BLIP_MS = 15 * 60 * 1000; const MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]; const ACTIVITY_BOOKINGS_MAX = 8; const HOURS_PER_DAY = 8; const WARN_PCT = 80; const DEFAULT_HOURS_PER_SP = 8;\n' + defaultPatterns + '\n' + boardFilterMap + '\n' + names.map(extract).join('\n') + '\nreturn {DEFAULT_ESTIMATE_PATTERNS,' + names.join(',') + '};';
 const fn = new Function('isExp', 'expSetting', 'log', 'warn', 'error', code);
 const noop = function () {};
 const f = fn(isExp, function (key, fallback) { return fallback; }, noop, noop, noop);
@@ -234,8 +234,12 @@ console.log('milestoneSp ok');
   const people = [{name: 'A', role: 'Web', daily: 800}];
   const hrs = {A: 10, B: 2};
   const info = f.buildCostInfo(hrs, people, {Web: 100}, 'internal', 3, 500);
-  assert.deepStrictEqual(info, {mode: 'internal', cost: 1000, hours: 10, missing: ['B'], revenue: 1500, margin: 500, breakEvenHours: 15});
+  assert.deepStrictEqual(info, {mode: 'internal', cost: 1000, hours: 10, missing: ['B'], revenue: 1500, factor: 1, fullRevenue: 1500, margin: 500, breakEvenHours: 15});
   assert.strictEqual(f.buildCostInfo(hrs, people, {Web: 100}, 'internal', null, 500).margin, null);
+  const scaled = f.buildCostInfo(hrs, people, {Web: 100}, 'internal', 3, 500, 3); // Overhead-Faktor 3: Grenze 1500 ÷ 3
+  assert.strictEqual(scaled.revenue, 500);
+  assert.strictEqual(scaled.fullRevenue, 1500);
+  assert.strictEqual(scaled.margin, -500);
   const ext = f.buildCostInfo(hrs, people, {Web: 100}, 'external', 3, 500);
   assert.deepStrictEqual([ext.cost, ext.revenue, ext.margin], [800 * 10 / 8, 1500, 1500 - 1000]);
   assert(/Abstand zum SP-Preis \+500/.test(f.costTooltipSuffix(ext, 3)));
@@ -245,6 +249,29 @@ console.log('milestoneSp ok');
   const shares = f.buildRoleShares([{role: 'Dev', hours: 30, cost: 3000}, {role: 'PO', hours: 10, cost: 1500}, {role: null, hours: 0, cost: null}]);
   assert.deepStrictEqual(shares.map(function (e) { return [e.role, Math.round(e.hoursShare), Math.round(e.costShare)]; }), [['Dev', 75, 67], ['PO', 25, 33], ['Ohne Rolle', 0, 0]]);
   const closed = [{sp: 3, at: Date.parse('2026-10-15')}, {sp: 5, at: Date.parse('2026-11-02')}, {sp: 2, at: Date.parse('2026-11-20')}];
+  assert.deepStrictEqual(f.parseDoneLabels(' Closed this sprint, ,QA '), ['Closed this sprint', 'QA']);
+  assert.deepStrictEqual(f.parseDoneLabels(undefined), []);
+  const D = 24 * 3600 * 1000;
+  const bFrom = Date.parse('2026-11-16T00:00:00'); // Montag
+  const bNow = bFrom + 15 * D;
+  const bItems = [{sp: 3, at: bFrom + 2 * D}, {sp: 5, at: bFrom + 9 * D}, {sp: 2, at: bFrom + 14 * D}];
+  const bs = f.burnupSeries(bItems, bFrom, bNow);
+  assert.deepStrictEqual(bs.map(function (p) { return p.sp; }), [0, 3, 10, 10]); // Wochengrenzen +7 +14 (Ticket am Tag 14 zählt), dann heute
+  assert.strictEqual(bs[bs.length - 1].t, bNow);
+  const bf = f.burnupForecast(bItems, 20, bFrom, bNow);
+  assert.strictEqual(bf.done, 10);
+  assert.strictEqual(bf.remaining, 10);
+  assert.strictEqual(bf.velocity, Math.round(10 / (15 / 7) * 10) / 10);
+  assert.ok(bf.doneTs > bNow);
+  assert.strictEqual(f.burnupForecast(bItems, 10, bFrom, bNow).doneTs, null);
+  const bp = f.burnupForecast(bItems, 20, bFrom, bNow, 4); // 4 SP in PO Review: Rest 6 statt 10 → früher fertig
+  assert.ok(bp.pendingTs > bNow && bp.pendingTs < bp.doneTs);
+  assert.strictEqual(f.burnupForecast(bItems, 20, bFrom, bNow).pendingTs, null);
+  assert.strictEqual(f.budgetEndTs(1000, 500, bFrom, bFrom + 10 * D), bFrom + 20 * D);
+  assert.strictEqual(f.budgetEndTs(1000, 0, bFrom, bNow), null);
+  assert.strictEqual(f.budgetEndTs(1000, 1200, bFrom, bNow), bNow);
+  const winRows = [{name: 'A', path: '', ts: Date.parse('2026-11-30T12:00:00'), hours: 8}, {name: 'A', path: '', ts: Date.parse('2026-12-05T12:00:00'), hours: 4}, {name: 'A', path: '', ts: Date.parse('2027-01-02T12:00:00'), hours: 8}];
+  assert.strictEqual(f.costInWindow(winRows, {}, [{name: 'A', role: 'Dev', daily: 800}], {}, {}, 'external', Date.parse('2026-12-01T00:00:00'), Date.parse('2026-12-31T23:59:59')), 400);
   assert.strictEqual(f.closedSpInSpan(closed, '2026-11', '2026-11'), 7);
   assert.strictEqual(f.closedSpInSpan(closed, '2026-10', '2026-11'), 10);
   assert.strictEqual(f.closedSpInSpan(closed, null, null), 10);
