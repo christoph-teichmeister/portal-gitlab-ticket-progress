@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.2
+// @version      2026.12.3
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.2';
+  const SCRIPT_VERSION = '2026.12.3';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -2611,7 +2611,7 @@
 
     const row = buildProgressRow('ambient-progress-row', Object.assign({}, progressData, {costInfo: costInfoForCard(cardElem, progressData)}), theme.styles,
       cardElem.getAttribute('data-ambient-progress-url'), cardElem.getAttribute('data-ambient-timesheet-url'));
-    if (loadedAt) row.querySelector('.ambient-progress-bar').title += ' · ' + formatLoadedAgo(loadedAt);
+    if (loadedAt) row.querySelector('.ambient-progress-bar').title += '\n\n' + formatLoadedAgo(loadedAt);
     container.appendChild(row);
     attachQuotaPill(row, currentScanContext && currentScanContext.projectSettings, currentScanContext && currentScanContext.projectSettings && currentScanContext.projectSettings.projectId);
     appendExtraProjectRows(cardElem, container, theme);
@@ -4685,17 +4685,21 @@
     return (value > 0 ? '+' : value < 0 ? '−' : '') + formatEuro(Math.abs(value));
   }
 
-  // Tooltip-Zusatz: „Kosten (intern): 1.234 € · Erlös 3 SP: 2.000 € · Marge +766 € · Break-even 27h"
+  // Tooltip-Zusatz, eine Angabe pro Zeile (title zeigt Zeilenumbrüche):
+  // „Kosten (intern): 1.234 €\nErlös 3 SP: 2.000 €\nMarge +766 €\nStunden: erlaubt 27 h · gebucht 12 h · noch 15 h"
   function costTooltipSuffix(info, sp) {
     if (!info) return '';
-    let text = ' · Kosten (' + (info.mode === 'external' ? 'extern' : 'intern') + '): ' + formatEuro(info.cost);
-    if (info.timeLimit) text += ' · Zeitlimit ' + sp + ' SP: ' + formatHours(info.timeLimit.limit) + ' h (Warnung ab ' + formatHours(info.timeLimit.warn) + ' h)';
+    const lines = ['Kosten (' + (info.mode === 'external' ? 'extern' : 'intern') + '): ' + formatEuro(info.cost)];
+    const room = info.breakEvenHours === null ? null : Math.round((info.breakEvenHours - info.hours) * 10) / 10;
+    const roomText = room === null ? '' : room >= 0 ? 'noch ' + formatHours(room) + ' h' : formatHours(-room) + ' h drüber';
+    if (info.timeLimit) lines.push('Zeitlimit ' + sp + ' SP: ' + formatHours(info.timeLimit.limit) + ' h (Warnung ab ' + formatHours(info.timeLimit.warn) + ' h) · ' + roomText);
     if (info.revenue !== null) {
-      text += ' · ' + (info.factor > 1 ? 'Grenze (Erlös ' + formatEuro(info.fullRevenue) + ' ÷ Overhead ' + info.factor.toLocaleString('de-DE') + ') ' : 'Erlös ') + sp + ' SP: ' + formatEuro(info.revenue) + ' · ' + marginLabel(info.mode) + ' ' + formatSignedEuro(info.margin);
-      if (info.breakEvenHours !== null) text += ' · Break-even ' + info.breakEvenHours + 'h';
+      lines.push((info.factor > 1 ? 'Grenze ' : 'Erlös ') + sp + ' SP: ' + formatEuro(info.revenue) + (info.factor > 1 ? ' (Erlös ' + formatEuro(info.fullRevenue) + ' ÷ Overhead ' + info.factor.toLocaleString('de-DE') + ')' : ''));
+      lines.push(marginLabel(info.mode) + ': ' + formatSignedEuro(info.margin));
+      if (info.breakEvenHours !== null && !info.timeLimit) lines.push('Stunden bis zur Grenze: ' + formatHours(info.breakEvenHours) + ' h erlaubt (Ø-Satz) · ' + formatHours(info.hours) + ' h gebucht · ' + roomText);
     }
-    if (info.missing.length) text += ' (ohne Satz: ' + info.missing.join(', ') + ')';
-    return text;
+    if (info.missing.length) lines.push('Ohne Satz: ' + info.missing.join(', '));
+    return '\n\n' + lines.join('\n');
   }
 
   // SP des Tickets: Badge (Titel gekürzt) oder Titeltext der Karte
