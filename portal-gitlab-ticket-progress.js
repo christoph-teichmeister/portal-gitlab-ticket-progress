@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.1
+// @version      2026.12.2
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.1';
+  const SCRIPT_VERSION = '2026.12.2';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -198,6 +198,10 @@
       '.ambient-ms-part{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .65rem}' +
       '.ambient-ms-part+.ambient-ms-part{border-left:1px solid var(--gl-border-color-default,#4c4b51)}' +
       '.ambient-ms-name{color:var(--gl-text-color-default,#ececef)}' +
+      '.ambient-ms-persp{border-left:1px solid var(--gl-border-color-default,rgba(128,128,128,.35))}' +
+      '.ambient-ms-persp.ambient-cost-ok{background:rgba(45,161,96,.16)}' +
+      '.ambient-ms-persp.ambient-cost-tight{background:rgba(171,97,0,.2)}' +
+      '.ambient-ms-persp.ambient-cost-over{background:rgba(221,43,14,.18)}' +
       '.ambient-ms-cost.ambient-cost-ok{background:rgba(45,161,96,.16)}' +
       '.ambient-ms-cost.ambient-cost-tight{background:rgba(171,97,0,.2)}' +
       '.ambient-ms-cost.ambient-cost-over{background:rgba(221,43,14,.18)}' +
@@ -212,6 +216,15 @@
       // Zähler mit Median/SP-Summe nie stauchen: lange Spalten-Labels kürzen sich (Ellipse) statt dass „Σ 13 SP" umbricht
       '[data-testid="board-list-header"] [data-testid="issue-count-badge"]:has(.ambient-column-sp,.ambient-column-avg){flex-shrink:0}' +
       '.ambient-column-sp{column-gap:.3em}' +
+      // Header in zwei Zeilen: oben der volle Spaltenname, darunter Alter, Σ SP, Kosten, Zähler und Buttons (sonst bleibt vom Namen „PO…“ übrig)
+      '.board:not(.is-collapsed) [data-testid="board-list-header"] .board-title:has(.ambient-column-sp,.ambient-column-avg){height:auto !important;min-height:2.25rem;flex-wrap:wrap;align-items:center;row-gap:.2rem !important;padding-top:.73rem !important;padding-bottom:.35rem !important}' +
+      '.board:not(.is-collapsed) [data-testid="board-list-header"] .board-title:has(.ambient-column-sp,.ambient-column-avg) .board-title-text{flex:1 1 calc(100% - 2.25rem);min-height:1.5rem;display:flex;align-items:center}' +
+      '.board:not(.is-collapsed) [data-testid="board-list-header"] .board-title:has(.ambient-column-sp,.ambient-column-avg) .issue-count-badge{margin-left:1.75rem}' +
+      '.board:not(.is-collapsed) [data-testid="board-list-header"] .board-title:has(.ambient-column-sp,.ambient-column-avg) .issue-count-badge+*{margin-left:auto}' +
+      // Eingeklappte Spalte (56 px breit): Alter (ohne Uhr-Icon) und Zähler zentriert unter dem senkrechten Namen (sonst „7d“ abgeschnitten)
+      '.board.is-collapsed .ambient-column-avg{margin:0 !important;justify-content:center}' +
+      '.board.is-collapsed .ambient-column-avg>:first-child{display:none}' +
+      '.board.is-collapsed [data-testid="issue-count-badge"]:has(.ambient-column-avg){width:100%;padding:0;justify-content:center;flex-direction:column;align-items:center;gap:.5rem}' +
       // Titel füllt die Kartenbreite, damit der Schätzungs-Badge (float) ganz rechts steht – links von GitLabs
       // Verschiebe-Menü, das beim Hover in der reservierten rechten Ecke erscheint
       '.board-card-title:has(.ambient-estimate-badge){flex-grow:1;padding-bottom:.375rem}' +
@@ -331,6 +344,25 @@
       '@keyframes ambient-complete-out{to{opacity:0;transform:scale(.96)}}' +
       '.ambient-fin-note.ambient-fin-roles-loader{display:flex;padding:.9rem 1.1rem;font-size:.9rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px;flex-direction:row;gap:1rem;align-items:center}' + // höhere Spezifität: .ambient-fin-note setzt sonst das Padding zurück
       '.ambient-fin-roles-loader .ambient-fin-overall{display:none}' +
+      '.ambient-fin-tabs{display:flex;gap:.25rem;padding:.4rem 1.25rem 0;border-bottom:1px solid var(--gl-border-color-default,rgba(128,128,128,.35))}' +
+      '.ambient-fin-tab{background:none;border:0;border-bottom:2px solid transparent;padding:.45rem .9rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95));cursor:pointer;font-weight:600}' +
+      '.ambient-fin-tab[aria-selected=true]{color:var(--gl-text-color-default,inherit);border-bottom-color:var(--gl-border-color-strong,#1f75cb)}' +
+      '.ambient-bu-wrap{display:flex;flex-direction:column;gap:.5rem}' +
+      '.ambient-burnup{width:100%;height:auto;color:var(--gl-text-color-default,#ccc)}' +
+      '.ambient-bu-grid{stroke:var(--gl-border-color-default,rgba(128,128,128,.35));stroke-width:1}' +
+      '.ambient-bu-label{fill:var(--gl-text-color-subtle,rgba(128,128,128,.95));font-size:11px}' +
+      '.ambient-bu-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}' +
+      '.ambient-bu-actual{stroke:#2da160}' +
+      '.ambient-bu-area{fill:rgba(45,161,96,.14);stroke:none}' +
+      '.ambient-bu-forecast{stroke:#2da160;stroke-dasharray:6 4}' +
+      '.ambient-bu-review{stroke:#ab6100}' +
+      '.ambient-bu-review-fc{stroke-dasharray:6 4}' +
+      '.ambient-bu-plan{stroke:currentColor;opacity:.55;stroke-dasharray:2 4}' +
+      '.ambient-bu-scope{stroke:currentColor;opacity:.8;stroke-width:1.5}' +
+      '.ambient-bu-target{stroke:currentColor;stroke-width:1.5}' +
+      '.ambient-bu-budget{stroke:#dd2b0e;stroke-width:1.5;stroke-dasharray:6 4}' +
+      '.ambient-bu-budget-total{stroke:#a02ec3;stroke-dasharray:2 3}' +
+      '.ambient-bu-legend{display:flex;flex-wrap:wrap;gap:.25rem 1rem;font-size:.78rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.75rem}' +
       '.ambient-fin-tile{display:flex;flex-direction:column;gap:.15rem;padding:.8rem 1rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px}' +
       '.ambient-fin-tile b{font-size:1.05rem;font-weight:600;white-space:nowrap}' +
@@ -1765,7 +1797,7 @@
     }
     pill.textContent = info.split ? formatEuro(info.cost) + ' / ' + formatEuro(info.revenue) : formatSignedEuro(info.margin);
     pill.className = 'ambient-margin-pill ' + costTone(info.cost, info.revenue);
-    pill.title = marginLabel(info.mode) + ' ' + formatSignedEuro(info.margin) + ': Erlös ' + formatEuro(info.revenue) + ' − Kosten ' + formatEuro(info.cost);
+    pill.title = marginLabel(info.mode) + ' ' + formatSignedEuro(info.margin) + ': ' + (info.factor > 1 ? 'Grenze ' : 'Erlös ') + formatEuro(info.revenue) + ' − Kosten ' + formatEuro(info.cost) + (info.factor > 1 ? '\n\nGrenze = Erlös ' + formatEuro(info.fullRevenue) + ' ÷ Overhead-Faktor ' + info.factor.toLocaleString('de-DE') + '.\nTickets machen nur einen Teil der Projektkosten aus (PO, SCRUM, Meetings kommen dazu): Voll-€/SP ist ' + info.factor.toLocaleString('de-DE') + '× so hoch wie Ticket-€/SP.' : '');
     return pill;
   }
 
@@ -1902,6 +1934,7 @@
       estimateEnabled: !storedProjectConfig || storedProjectConfig.estimateEnabled !== false,
       portalWarning: !storedProjectConfig || storedProjectConfig.portalWarning !== false,
       closedDays: clampClosedDays(storedProjectConfig && storedProjectConfig.closedDays),
+      doneLabels: parseDoneLabels(storedProjectConfig && storedProjectConfig.doneLabels),
       milestoneSp: normalizeMilestoneSp(storedProjectConfig && storedProjectConfig.milestoneSp),
       milestoneSpFilterOnly: Boolean(storedProjectConfig && storedProjectConfig.milestoneSpFilterOnly),
       costMode: storedProjectConfig && storedProjectConfig.costMode === 'internal' ? 'internal' : 'external', // Standard extern: Kosten pro SP gegen den Verkaufspreis
@@ -3538,7 +3571,7 @@
   function fetchColumnSp(projectPath, query) {
     return memoPromise(columnSpCache, projectPath + '?' + query, 5 * 60 * 1000, function () {
       const patterns = getEstimatePatterns();
-      const total = {sp: 0, issues: 0, missing: 0, truncated: false, iids: [], closed: []}; // closed: SP je Ticket mit Schließzeit, für SP pro Zeitraum
+      const total = {sp: 0, issues: 0, missing: 0, truncated: false, iids: [], closed: [], items: []}; // closed: SP je Ticket mit Schließzeit, für SP pro Zeitraum; items: SP je Ticket (at = closed_at, sonst updated_at)
       function loadPage(page) {
         return glApi(projectPath, '/issues?' + query + '&per_page=100&page=' + page, 'SP-Summe').then(function (issues) {
           issues.forEach(function (issue) {
@@ -3549,6 +3582,7 @@
               const issueSp = parseFloat(estimate.label.replace(',', '.')) || 0;
               total.sp += issueSp;
               if (issue.closed_at) total.closed.push({sp: issueSp, at: Date.parse(issue.closed_at), iid: issue.iid});
+              total.items.push({sp: issueSp, at: Date.parse(issue.closed_at || issue.updated_at), iid: issue.iid, ms: issue.milestone ? issue.milestone.title : '', closed: Boolean(issue.closed_at), labels: issue.labels || []});
             } else if (estimate.kind === 'none') total.missing++;
           });
           if (issues.length < 100) return total;
@@ -3582,7 +3616,7 @@
       return !(node.classList && /\bambient-/.test(node.className));
     }).map(function (node) { return node.textContent; }).join('').trim();
     const query = buildColumnIssueQuery(window.location.search, columnLabel);
-    const key = query + '|' + gitlabCount + '|' + (projectSettings.costShow ? 'c' + effectiveCostMode(projectSettings) + effectiveSpPrice(projectSettings) : ''); // Modus und VP im Schlüssel, sonst bleibt der Header nach dem Umschalten alt
+    const key = query + '|' + gitlabCount + '|' + (projectSettings.costShow ? 'c' + effectiveCostMode(projectSettings) + effectiveSpPrice(projectSettings) + 'f' + overheadFactorFor(projectSettings) : ''); // Modus und VP im Schlüssel, sonst bleibt der Header nach dem Umschalten alt
     if (el && el.getAttribute('data-ambient-key') === key) return;
     if (!el) {
       el = document.createElement('span');
@@ -3601,7 +3635,8 @@
       // „Σ 12 SP · <echte Kosten> / <SP × VP>“; ohne VP nur die Kosten. Kosten kommen aus dem Fortschritts-Cache und trudeln nach: bei Cache-Schreibzugriffen nachziehen
       el._ambientUpdate = function () {
         const costOn = projectSettings.costShow && isFeatureOn('columnCost');
-        const price = costOn ? effectiveSpPrice(projectSettings) : null;
+        const factor = overheadFactorFor(projectSettings);
+        const price = costOn && effectiveSpPrice(projectSettings) ? effectiveSpPrice(projectSettings) / factor : null; // Grenze pro SP nach Overhead-Faktor
         const mc = costOn && projectSettings.costPeople.length ? milestoneCostFromCache(projectSettings, total.iids || [], effectiveCostMode(projectSettings)) : {covered: 0, cost: 0};
         el.textContent = spText;
         let title = baseTitle;
@@ -3612,7 +3647,7 @@
           if (value) costSpan.className = costTone(mc.cost, value);
           el.appendChild(costSpan);
           if (value) el.appendChild(createTextSpan('/ ' + formatEuroShort(value, 1000)));
-          title = 'Kosten ' + formatEuro(mc.cost) + (value ? ' von ' + formatEuro(value) + ' Wert (' + sp + ' SP × ' + formatEuro(price) + ')' : '') +
+          title = 'Kosten ' + formatEuro(mc.cost) + (value ? ' von ' + formatEuro(value) + ' Wert (' + sp + ' SP × ' + formatEuro(price) + (factor > 1 ? ' = VP ' + formatEuro(effectiveSpPrice(projectSettings)) + ' ÷ Overhead-Faktor ' + factor.toLocaleString('de-DE') : '') + ')' : '') +
             ', aus den Buchungen von ' + mc.covered + ' von ' + total.issues + ' Tickets, deren Fortschritt geladen ist. ' + baseTitle;
         }
         el.title = title;
@@ -3701,6 +3736,86 @@
     });
   }
 
+  const PER_SP_MIN_SP = 10; // darunter ist Kosten ÷ SP kaum aussagekräftig
+  const closedTicketCache = {};
+  let financeTokenToastShown = false;
+
+  // „Fertig“-Tickets mit SP samt gebuchten Stunden: geschlossene plus offene mit einem der Fertig-Labels (z. B. „Closed this sprint“), je IID einmal.
+  // Stunden aus dem Fortschritts-Cache, sonst Portal; 5 Minuten gemerkt
+  function loadClosedTickets(projectSettings) {
+    const hasToken = Boolean(getApiToken()) && !apiEndpointMissing; // ohne Token keine Einzelabfragen (HTML-Weg läuft aus): nur Tickets aus dem Cache
+    const labels = projectSettings.doneLabels || [];
+    return memoPromise(closedTicketCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + hasToken + '|' + labels.join(','), 5 * 60 * 1000, function () {
+      const queries = [buildColumnIssueQuery('', null)].concat(labels.map(function (label) { return buildColumnIssueQuery('', label); }));
+      return Promise.all(queries.map(function (q) { return fetchColumnSp(projectSettings.projectPath, q); })).then(function (results) {
+        const byIid = {};
+        results.forEach(function (r) { r.items.forEach(function (c) { if (c.sp > 0 && !byIid[c.iid]) byIid[c.iid] = c; }); });
+        const all = Object.keys(byIid).map(function (iid) { return byIid[iid]; }).sort(function (a, b) { return b.at - a.at; });
+        // ponytail: höchstens 300 Tickets nachladen (je eine Portal-Anfrage ohne API-Token); mehr, wenn gebraucht
+        const list = all.slice(0, 300);
+        const closed = {truncated: results.some(function (r) { return r.truncated; }), closed: all};
+        let needsToken = false;
+        return Promise.all(list.map(function (c) {
+          const make = function (hours) { return {iid: c.iid, sp: c.sp, at: c.at, ms: c.ms, hours: hours}; };
+          const key = buildProgressCacheKey(projectSettings, c.iid);
+          const url = buildPortalUrl(projectSettings, c.iid);
+          const cached = key && getProgressCacheEntry(key);
+          if (cached) return Promise.resolve(make(cached.notFound ? {} : cached.hoursByEmployee || {}));
+          if (!url || !key) return Promise.resolve(make(null));
+          if (!hasToken) { needsToken = true; return Promise.resolve(make(null)); }
+          return loadProgressData(url, c.iid).then(function (d) {
+            setProgressCacheEntry(key, d || NOT_FOUND_SENTINEL, d ? undefined : NOT_FOUND_TTL_MS);
+            return make(d ? d.hoursByEmployee || {} : {});
+          }, function () { return make(null); });
+        })).then(function (tickets) { if (needsToken && !financeTokenToastShown) { // einmal pro Seitenaufruf, die Kacheln zeigen den Grund zusätzlich
+          financeTokenToastShown = true;
+          showToast({variant: 'warning', text: 'Manche Finanzwerte (Kosten pro SP, Nicht zugeordnet) fehlen, weil kein API-Token gesetzt ist. Bitte unter Zahnrad → Portal-Verbindung eintragen.'});
+        }
+        return {tickets: tickets, needsToken: needsToken, truncated: closed.truncated || closed.closed.length > list.length}; });
+      });
+    });
+  }
+
+  // „Closed this sprint, QA“ → ['Closed this sprint', 'QA']
+  function parseDoneLabels(raw) {
+    return String(raw || '').split(',').map(function (l) { return l.trim(); }).filter(Boolean);
+  }
+
+  const genWindowCache = {};
+
+  const milestoneDatesCache = {};
+
+  // Start und Fälligkeit des Meilensteins aus GitLab: {from, due} in ms (null, wenn nicht gesetzt)
+  function fetchMilestoneDates(projectSettings, name) {
+    return memoPromise(milestoneDatesCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + name, FINANCE_CACHE_MS, function () {
+      return glApi(projectSettings.projectPath, '/milestones?title=' + encodeURIComponent(name) + '&include_parent_milestones=true&per_page=20', 'Meilenstein-Zeitraum').then(function (list) {
+        const ms = (list || []).filter(function (m) { return m.title === name; })[0];
+        return {from: ms && ms.start_date ? Date.parse(ms.start_date + 'T00:00:00') : null, due: ms && ms.due_date ? Date.parse(ms.due_date + 'T23:59:59') : null};
+      });
+    });
+  }
+
+  // Alle Projektkosten im Zeitfenster eines Meilensteins (Start- bis Fälligkeitsdatum aus GitLab, höchstens bis heute): {cost, from, to}
+  function fetchMilestoneWindowCost(projectSettings, name) {
+    return memoPromise(genWindowCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + name + '|' + effectiveCostMode(projectSettings), FINANCE_CACHE_MS, function () {
+      return fetchMilestoneDates(projectSettings, name).then(function (dates) {
+        if (!dates.from) throw new Error('Meilenstein hat kein Startdatum');
+        const from = dates.from;
+        const to = Math.min(dates.due || Date.now(), Date.now());
+        return fetchTimesheetRows(projectSettings, monthKeyOf(from), monthKeyOf(to)).then(function (rows) {
+          const paths = rows.map(function (r) { return r.path; }).filter(function (path, i, all) { return path && all.indexOf(path) === i; });
+          return Promise.all(paths.map(function (path) {
+            return fetchLevelHistory(projectSettings, path).then(function (history) { return [path, history]; });
+          })).then(function (pairs) {
+            const histories = {};
+            pairs.forEach(function (pair) { histories[pair[0]] = pair[1]; });
+            return {cost: costInWindow(rows, histories, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings), from, to), from: from, to: to};
+          });
+        });
+      });
+    });
+  }
+
   function milestoneSpLabel(entry) {
     return entry.name || 'Gesamt';
   }
@@ -3772,8 +3887,9 @@
               costRevenue = target;
               costWhy = entry.budget ? 'Budget ' + formatEuro(entry.budget) + ' (von dir pro Eintrag in den Einstellungen unter „Verkaufte SP“ eingetragen). Gebucht: ' + formatEuro(spent) + (allIn ? ' ' + (chip._allFromPortal ? 'laut Portal (Gesamtbudget − Restbudget, kalkulatorisch)' : 'aus allen Portal-Buchungen des Projekts') + ', auch ohne Ticket' + (mc.covered ? '; davon \uD83C\uDFAB ' + formatEuro(mc.cost) + ' auf Tickets (' + mc.covered + ' von ' + total.issues + ' Tickets mit geladenen Buchungen).' : '.') : ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins; Buchungen ohne Ticket sind nicht dabei.' : '.')) :
                 'Erlös ' + formatEuro(target) + ' = ' + entry.sold + ' verkaufte SP × ' + formatEuro(price) + ' Verkaufspreis pro SP (VP, aus den Einstellungen). Gebucht: ' + formatEuro(spent) + ' aus den Ticket-Buchungen' + (entry.name ? ' dieses Meilensteins.' : '.');
-              const ticketPart = allIn && mc.covered && projectSettings.costPeople.length ? ' (\uD83C\uDFAB ' + (mc.covered < total.issues ? '≥ ' : '') + formatEuro(mc.cost) + ')' : ''; // 🎫 = davon auf Tickets gebucht
-              costText = (projectSettings.costSplit || entry.budget ? formatEuro(spent) + ticketPart + ' / ' + formatEuro(target) + percentOf(spent, target) + (unpriced.length ? ' \u26A0\uFE0F ' + unpriced.length + ' ohne Satz' : '') + (allFail ? ' \u26A0\uFE0F nur Tickets (Portal: ' + allFail + ')' : '') + (entry.name && entry.budget ? ' \uD83C\uDFAB nur Tickets' : '') : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
+              if (allFail) costWhy += ' ACHTUNG: nur Ticket-Kosten, Portal nicht ladbar (' + allFail + ').';
+              // kurz im Chip, Details im Tooltip: ⚠️ = Zahl unvollständig, 🎫 = nur Ticket-Buchungen
+              costText = (projectSettings.costSplit || entry.budget ? formatEuroShort(spent, 1000) + ' / ' + formatEuroShort(target, 1000) + percentOf(spent, target) + (unpriced.length || allFail ? ' \u26A0\uFE0F' : '') + (entry.name && entry.budget ? ' \uD83C\uDFAB' : '') : marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent));
               if (unpriced.length) costWhy += ' ACHTUNG: ' + unpriced.join(', ') + ' ' + (unpriced.length === 1 ? 'hat' : 'haben') + ' Stunden gebucht, aber keine Rolle/keinen Satz: nicht eingerechnet, die Summe ist zu niedrig. Rolle im Finanz-Dashboard zuweisen.';
               costTitle = '. Kosten bisher (' + (effectiveCostMode(projectSettings) === 'external' ? 'extern' : 'intern') + ') ' + formatEuro(spent) + ' von ' + formatEuro(target) + (entry.budget ? ' Budget' : ' Erlös') +
                 (allIn ? ', aus allen Portal-Buchungen des Projekts (auch ohne Ticket)' : ' (' + marginLabel(effectiveCostMode(projectSettings)) + ' ' + formatSignedEuro(target - spent) +
@@ -3802,10 +3918,63 @@
               chip.appendChild(warnPart);
             }
           }
+          if (chip._perSp) { // Kosten pro SP der fertigen Tickets dieses Eintrags, Ampel gegen den VP
+            const perSpPart = createTextSpan(chip._perSp.text);
+            perSpPart.className = 'ambient-ms-part ambient-ms-persp ' + chip._perSp.tone;
+            perSpPart.title = chip._perSp.title;
+            chip.appendChild(perSpPart);
+          }
           chip.title = baseTitle + costTitle + '. Klick: neu laden.';
         };
         milestoneChips.push(chip);
         chip._ambientUpdate();
+        if (projectSettings.costShow && isFeatureOn('milestoneCost') && projectSettings.costPeople.length) {
+          const mine = {};
+          total.iids.forEach(function (iid) { mine[iid] = true; });
+          // Ticket-€/SP: Buchungen auf den fertigen Tickets ÷ deren SP. Bei „Gesamt“ zusätzlich Voll-€/SP: alle Projektkosten (auch PO, SCRUM, Meetings) ÷ fertige SP, gegen den VP die ehrlichere Zahl
+          chip._updatePerSp = function () {
+            const d = chip._perSpSt;
+            if (d) {
+              const price = effectiveSpPrice(projectSettings);
+              const st = d.st;
+              const help = '\n\nSo gerechnet:\n• Ticket-€/SP: Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte) ÷ deren SP' + (entry.name ? '\n• Voll-€/SP: alle Projektkosten im Zeitraum des Meilensteins (auch PO, SCRUM, Meetings) ÷ fertige SP dieses Meilensteins und von Tickets ohne Meilenstein' : '') + (price ? '\n\nVerkaufspreis (VP): ' + formatEuro(price) + ' pro SP' : '');
+              if (d.needsToken) chip._perSp = {text: '— €/SP', tone: '', title: 'Braucht API-Token (Zahnrad → Portal-Verbindung).' + help};
+              else if (!st.sp) chip._perSp = {text: '— €/SP', tone: '', title: 'Noch keine fertigen Tickets mit SP.' + help};
+              else {
+                const perSp = st.cost / st.sp;
+                // Voll: alle Projektkosten im Zeitfenster ÷ fertige SP im Fenster von Tickets dieses Meilensteins oder ohne Meilenstein (andere Meilensteine zählen in ihr eigenes Budget)
+              const fullSp = entry.name && chip._genCost ? Math.round(d.all.reduce(function (sum, t) {
+                return (t.ms === entry.name || !t.ms) && t.at >= chip._genCost.from && t.at <= chip._genCost.to ? sum + t.sp : sum;
+              }, 0) * 10) / 10 : 0;
+              const full = fullSp > 0 ? chip._genCost.cost / fullSp : 0;
+              if (full > 0 && st.cost > 0 && st.sp > 0) { // Overhead-Faktor für Karten und Spalten-Header, bei Änderung neu zeichnen
+                const fkey = projectSettings.projectKey || projectSettings.projectPath;
+                const factor = Math.min(20, Math.max(1, Math.round(full / (st.cost / st.sp) * 10) / 10));
+                const byMs = overheadFactors[fkey] || (overheadFactors[fkey] = {});
+                if (byMs[entry.name] !== factor) {
+                  byMs[entry.name] = factor;
+                  setTimeout(function () {
+                    rerenderProgressFromCache();
+                    document.querySelectorAll(SEL.detailWrapper).forEach(function (w) { delete w.dataset.ambientProgressIssueIid; }); // Ticketdetail neu zeichnen
+                    if (rescanHook) rescanHook();
+                  }, 0);
+                }
+              }
+                chip._perSp = {text: 'Ø ' + formatEuroShort(perSp, 100000) + (full ? ' · Voll ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price),
+                  title: 'Ticket-€/SP: ' + formatEuro(perSp) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP auf ' + st.tickets + ' Tickets' + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  ' + formatEuro(chip._genCost.cost) + ' Projektkosten (' + new Date(chip._genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(chip._genCost.to).toLocaleDateString('de-DE') + ')\n  ÷ ' + fullSp + ' fertige SP' : entry.name && chip._genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + chip._genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help};
+              }
+            }
+            chip._ambientUpdate();
+          };
+          loadClosedTickets(projectSettings).then(function (data) {
+            chip._perSpSt = {needsToken: data.needsToken, all: data.tickets, st: closedTicketStats(data.tickets.filter(function (t) { return mine[t.iid]; }), null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
+            chip._updatePerSp();
+            if (entry.name) { // Voll-€/SP braucht das Zeitfenster des Meilensteins
+              fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { chip._genCost = r; chip._updatePerSp(); })
+                .catch(function (err) { chip._genFail = (err && err.message) || 'unbekannt'; chip._updatePerSp(); });
+            }
+          }).catch(function (err) { warn('Kosten pro SP (Chip) fehlgeschlagen:', err); });
+        }
         if (!entry.name && entry.budget && projectSettings.costShow && isFeatureOn('milestoneCost')) {
           fetchProjectTotalCost(projectSettings).then(function (result) {
             chip._allCost = result.total;
@@ -4300,17 +4469,29 @@
     return ps.spPricing && ps.spPrice > 0 ? ps.spPrice : null;
   }
 
+  // Overhead-Faktor je Projekt und Meilenstein: Voll-€/SP ÷ Ticket-€/SP (aus den Gen-Chips). Tickets tragen nur einen Teil der Projektkosten,
+  // darum teilt er ihre Erlös-Grenze (Karten, Spalten-Header). Ohne Wert 1 = unverändert
+  const overheadFactors = {};
+
+  function overheadFactorFor(ps) {
+    const byMs = overheadFactors[ps.projectKey || ps.projectPath];
+    if (!byMs) return 1;
+    const wanted = new URLSearchParams(window.location.search).get('milestone_title');
+    return byMs[wanted] || byMs[Object.keys(byMs)[0]] || 1;
+  }
+
   // Kosten, Erlös (SP × €/SP), Marge bzw. Abstand zum SP-Preis und Break-even-Stunden eines Tickets; null = nichts zu zeigen
-  function buildCostInfo(hoursByEmployee, people, internalRates, mode, sp, spPrice) {
+  function buildCostInfo(hoursByEmployee, people, internalRates, mode, sp, spPrice, factor) {
     if (!hoursByEmployee || !people || !people.length) return null;
     const result = computeTicketCost(hoursByEmployee, people, internalRates, mode);
     const hours = Object.keys(hoursByEmployee).reduce(function (sum, name) {
       return result.missing.indexOf(name) >= 0 ? sum : sum + hoursByEmployee[name];
     }, 0);
-    const revenue = sp > 0 && spPrice > 0 ? sp * spPrice : null;
+    const f = factor > 1 ? factor : 1; // Overhead-Faktor: Tickets tragen nur einen Teil der Projektkosten, ihre Grenze schrumpft entsprechend
+    const revenue = sp > 0 && spPrice > 0 ? Math.round(sp * spPrice / f * 100) / 100 : null;
     const avgRate = hours > 0 ? result.cost / hours : 0;
     return {
-      mode: mode, cost: result.cost, hours: hours, missing: result.missing, revenue: revenue,
+      mode: mode, cost: result.cost, hours: hours, missing: result.missing, revenue: revenue, factor: f, fullRevenue: revenue === null ? null : sp * spPrice,
       margin: revenue === null ? null : Math.round((revenue - result.cost) * 100) / 100,
       breakEvenHours: revenue !== null && avgRate > 0 ? Math.round(revenue / avgRate * 10) / 10 : null
     };
@@ -4403,6 +4584,48 @@
     return stats;
   }
 
+  // Kosten aller Buchungen im Zeitfenster [from, to] (ts in ms), auch ohne Ticket (PO, SCRUM, Meetings)
+  function costInWindow(rows, histories, people, roleOverrides, internalRates, mode, from, to) {
+    const inside = (rows || []).filter(function (r) { return r.ts >= from && r.ts <= to; });
+    const report = buildMonthReport(inside, histories || {}, people, roleOverrides, internalRates, mode);
+    return Math.round(Object.keys(report.months).reduce(function (sum, key) { return sum + report.months[key].cost; }, 0) * 100) / 100;
+  }
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  // Burn-up: kumulierte fertige SP an jeder Wochengrenze (Montag) ab `from` bis `now`, plus ein Endpunkt bei `now`.
+  // items: [{sp, at}] nur fertige Tickets; was vor `from` fertig wurde, steht schon im ersten Punkt
+  function burnupSeries(items, from, now) {
+    const start = new Date(from);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // Montag der Startwoche
+    const doneBy = function (t) { return Math.round(items.reduce(function (sum, i) { return i.at <= t ? sum + i.sp : sum; }, 0) * 10) / 10; };
+    const points = [{t: start.getTime(), sp: doneBy(from - 1)}];
+    for (let t = start.getTime() + 7 * DAY_MS; t < now; t += 7 * DAY_MS) points.push({t: t, sp: doneBy(t)});
+    points.push({t: now, sp: doneBy(now)});
+    return points;
+  }
+
+  // Prognose: Tempo = fertige SP der letzten bis zu 5 Wochen ÷ deren Länge; Fertig-Datum = heute + Rest ÷ Tempo (null: erreicht oder kein Tempo).
+  // pending = SP in PO Review: pendingTs ist das Fertig-Datum, wenn sie jetzt abgenommen werden
+  function burnupForecast(items, scope, from, now, pending) {
+    const weeks = Math.min(5, Math.max(1, (now - from) / (7 * DAY_MS)));
+    const recent = items.reduce(function (sum, i) { return i.at > now - weeks * 7 * DAY_MS && i.at <= now ? sum + i.sp : sum; }, 0);
+    const done = items.reduce(function (sum, i) { return i.at <= now ? sum + i.sp : sum; }, 0);
+    const velocity = Math.round(recent / weeks * 10) / 10;
+    const remaining = Math.max(0, Math.round((scope - done) * 10) / 10);
+    const left = Math.max(0, Math.round((scope - done - (pending || 0)) * 10) / 10); // Rest, wenn alles in PO Review durchgeht
+    return {velocity: velocity, done: Math.round(done * 10) / 10, remaining: remaining, doneTs: remaining > 0 && velocity > 0 ? now + remaining / velocity * 7 * DAY_MS : null,
+      pending: pending || 0, pendingTs: pending > 0 && left > 0 && velocity > 0 ? now + left / velocity * 7 * DAY_MS : null};
+  }
+
+  // Tag, an dem das Budget bei bisheriger Verbrennung leer ist (heute, wenn schon überschritten; null ohne Kosten)
+  function budgetEndTs(budget, cost, from, now) {
+    if (!(budget > 0) || !(cost > 0)) return null;
+    if (cost >= budget) return now;
+    return now + (budget - cost) / (cost / Math.max(1, (now - from) / DAY_MS)) * DAY_MS;
+  }
+
   // Wartungsprojekte (Stundenkontingent im Portal) rechnen im Dashboard immer extern gegen das Budget, sonst nach dem Schalter
   function financeCostMode(ps, hasQuota) {
     return hasQuota && !ps.projectInternal ? 'external' : effectiveCostMode(ps);
@@ -4468,7 +4691,7 @@
     let text = ' · Kosten (' + (info.mode === 'external' ? 'extern' : 'intern') + '): ' + formatEuro(info.cost);
     if (info.timeLimit) text += ' · Zeitlimit ' + sp + ' SP: ' + formatHours(info.timeLimit.limit) + ' h (Warnung ab ' + formatHours(info.timeLimit.warn) + ' h)';
     if (info.revenue !== null) {
-      text += ' · Erlös ' + sp + ' SP: ' + formatEuro(info.revenue) + ' · ' + marginLabel(info.mode) + ' ' + formatSignedEuro(info.margin);
+      text += ' · ' + (info.factor > 1 ? 'Grenze (Erlös ' + formatEuro(info.fullRevenue) + ' ÷ Overhead ' + info.factor.toLocaleString('de-DE') + ') ' : 'Erlös ') + sp + ' SP: ' + formatEuro(info.revenue) + ' · ' + marginLabel(info.mode) + ' ' + formatSignedEuro(info.margin);
       if (info.breakEvenHours !== null) text += ' · Break-even ' + info.breakEvenHours + 'h';
     }
     if (info.missing.length) text += ' (ohne Satz: ' + info.missing.join(', ') + ')';
@@ -4490,9 +4713,13 @@
     const ps = currentScanContext && currentScanContext.projectSettings;
     // Vorschau im Anzeige-Tab: Beispielwerte, damit die Geld-Schalter sichtbar sind (auch ohne „Kosten anzeigen“)
     if (cardElem.ambientPreview) return {mode: 'internal', cost: 420, hours: 3.5, missing: [], revenue: 900, margin: 480, breakEvenHours: 7.5, sp: 3, split: Boolean(ps && ps.costSplit)};
+    return costInfoForSp(ps, getCardSp(cardElem), progressData);
+  }
+
+  // Kosteninfo aus SP und Buchungen: Karten und Ticketdetail teilen sich Erlös-Grenze, Overhead-Faktor und Zeitlimit
+  function costInfoForSp(ps, sp, progressData) {
     if (!ps || !ps.costShow || !progressData || !progressData.hoursByEmployee) return null;
-    const sp = getCardSp(cardElem);
-    let info = buildCostInfo(progressData.hoursByEmployee, ps.costPeople, readInternalRates(ps.projectKey), effectiveCostMode(ps), sp, effectiveSpPrice(ps));
+    let info = buildCostInfo(progressData.hoursByEmployee, ps.costPeople, readInternalRates(ps.projectKey), effectiveCostMode(ps), sp, effectiveSpPrice(ps), overheadFactorFor(ps));
     if (ps.timeLimits && !ps.projectInternal && sp > 0) { // Zeitabrechnung: Stunden gegen das SP-Limit, Kosten bleiben im Tooltip (auch ohne Sätze)
       const hours = Object.keys(progressData.hoursByEmployee).reduce(function (sum, name) { return sum + progressData.hoursByEmployee[name]; }, 0);
       const limit = buildTimeLimit(hours, sp, ps.escalationLimits, ps.hoursPerSp);
@@ -5971,8 +6198,20 @@
   }
 
   // settingsOverride: nur die Einstellungs-Vorschau (Beispiel-Ticket-Aktionen)
+  // SP aus dem Titel der Ticketansicht (Seite oder Board-Drawer)
+  function getDetailSp() {
+    const titleEl = document.querySelector(SEL.issueTitle);
+    const parsed = titleEl ? parseEstimate(titleEl.textContent, getEstimatePatterns()) : null;
+    return parsed && parsed.kind === 'sp' ? extractHourNumber(parsed.label) : null;
+  }
+
   function injectProgressIntoIssueDetail(detailWrapperElem, progressData, portalUrl, timesheetUrl, issueIid, settingsOverride) {
     if (!detailWrapperElem || !progressData) return;
+    if (!settingsOverride && !progressData.costInfo) { // Geldgrenzen wie auf der Karte (Vorschau bringt eigene Daten mit)
+      const ps = currentScanContext && currentScanContext.projectSettings;
+      const costInfo = costInfoForSp(ps, getDetailSp(), progressData);
+      if (costInfo) progressData = Object.assign({}, progressData, {costInfo: costInfo});
+    }
 
     let container = detailWrapperElem.querySelector('.ambient-progress-detail-badge');
     if (!container) {
@@ -7111,7 +7350,25 @@
     [titleBox, reload, close].forEach(function (el) { header.appendChild(el); });
     const content = document.createElement('div');
     applyStyles(content, {display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '1.5rem 1.5rem 2rem'});
+    const tabs = document.createElement('div');
+    tabs.className = 'ambient-fin-tabs';
+    tabs.setAttribute('role', 'tablist');
+    let activeTab = 'costs';
+    const tabButtons = {};
+    [['costs', 'Kosten'], ['burnup', 'Burn-up']].forEach(function (def) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.className = 'ambient-fin-tab';
+      b.textContent = def[1];
+      b.addEventListener('click', function () { setTab(def[0]); });
+      tabButtons[def[0]] = b;
+      tabs.appendChild(b);
+    });
+    tabButtons.costs.setAttribute('aria-selected', 'true');
+    tabButtons.burnup.setAttribute('aria-selected', 'false');
     panel.appendChild(header);
+    panel.appendChild(tabs);
     panel.appendChild(content);
 
     // Daten überleben ein Neuaufbauen der Toolbar (SPA-Navigation): Speicher pro Projekt
@@ -7183,36 +7440,7 @@
     }
 
     // Kosten pro SP (Kosten ÷ SP der im Zeitraum geschlossenen Tickets) gegen den VP: unter dem VP ist gut, sinkend über die Zeit noch besser
-    const closedTicketCache = {};
-    let financeTokenToastShown = false;
-
-    // Geschlossene Tickets mit SP samt gebuchten Stunden (aus dem Fortschritts-Cache, sonst Portal; 5 Minuten gemerkt)
-    function closedTicketData() {
-      const hasToken = Boolean(getApiToken()) && !apiEndpointMissing; // ohne Token keine Einzelabfragen (HTML-Weg läuft aus): nur Tickets aus dem Cache
-      return memoPromise(closedTicketCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + hasToken, 5 * 60 * 1000, function () {
-        return fetchColumnSp(projectSettings.projectPath, buildColumnIssueQuery('', null)).then(function (closed) {
-          // ponytail: höchstens 300 Tickets nachladen (je eine Portal-Anfrage ohne API-Token); mehr, wenn gebraucht
-          const list = closed.closed.filter(function (c) { return c.sp > 0; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 300);
-          let needsToken = false;
-          return Promise.all(list.map(function (c) {
-            const key = buildProgressCacheKey(projectSettings, c.iid);
-            const url = buildPortalUrl(projectSettings, c.iid);
-            const cached = key && getProgressCacheEntry(key);
-            if (cached) return Promise.resolve({sp: c.sp, at: c.at, hours: cached.notFound ? {} : cached.hoursByEmployee || {}});
-            if (!url || !key) return Promise.resolve({sp: c.sp, at: c.at, hours: null});
-            if (!hasToken) { needsToken = true; return Promise.resolve({sp: c.sp, at: c.at, hours: null}); }
-            return loadProgressData(url, c.iid).then(function (d) {
-              setProgressCacheEntry(key, d || NOT_FOUND_SENTINEL, d ? undefined : NOT_FOUND_TTL_MS);
-              return {sp: c.sp, at: c.at, hours: d ? d.hoursByEmployee || {} : {}};
-            }, function () { return {sp: c.sp, at: c.at, hours: null}; });
-          })).then(function (tickets) { if (needsToken && !financeTokenToastShown) { // einmal pro Seitenaufruf, die Kacheln zeigen den Grund zusätzlich
-            financeTokenToastShown = true;
-            showToast({variant: 'warning', text: 'Manche Finanzwerte (Kosten pro SP, Nicht zugeordnet) fehlen, weil kein API-Token gesetzt ist. Bitte unter Zahnrad → Portal-Verbindung eintragen.'});
-          }
-          return {tickets: tickets, needsToken: needsToken, truncated: closed.truncated || closed.closed.length > list.length}; });
-        });
-      });
-    }
+    function closedTicketData() { return loadClosedTickets(projectSettings); }
 
     function closedStats(first, last, mode) {
       return closedTicketData().then(function (data) {
@@ -7223,7 +7451,6 @@
       });
     }
 
-    const PER_SP_MIN_SP = 10; // darunter ist Kosten ÷ SP kaum aussagekräftig
     const TOKEN_HINT = 'braucht API-Token (Zahnrad → Portal-Verbindung)';
     const PER_SP_HELP = 'Kosten pro SP = Kosten der Buchungen auf den geschlossenen Tickets (mit SP) ÷ deren Story Points, verglichen mit dem Verkaufspreis (VP) pro SP. Die Kosten gehören zum Zeitraum, in dem das Ticket geschlossen wurde. Nicht zugeordnet = Gesamtkosten minus diese Ticketkosten: offene Tickets, Termine und Rollen ohne Ticket (PO, Design, SM) sowie Tickets ohne SP.';
 
@@ -7758,7 +7985,225 @@
       });
     }
 
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(name, attrs, text) {
+      const el = document.createElementNS(SVG_NS, name);
+      Object.keys(attrs || {}).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+      if (text) el.textContent = text;
+      return el;
+    }
+    const fmtDate = function (ts) { return new Date(ts).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'}); };
+    const PO_REVIEW_LABEL = /^po[\s_-]*review$/i; // Label der PO-Review-Spalte
+    let burnupIndex = 0;
+    let burnupToken = 0;
+
+    function setTab(name) {
+      activeTab = name;
+      Object.keys(tabButtons).forEach(function (k) { tabButtons[k].setAttribute('aria-selected', String(k === name)); });
+      controls.hidden = name === 'burnup';
+      if (name === 'burnup') renderBurnup();
+      else load(false);
+    }
+
+    // Burn-up je Meilenstein-Eintrag (oder „Gesamt“): fertige SP pro Woche gegen den Scope, mit Plan, Prognose, Zieldatum und Budget-Ende
+    function renderBurnup() {
+      content.textContent = '';
+      const entries = projectSettings.milestoneSp;
+      if (!entries.length) {
+        content.appendChild(createTextSpan('Trag unter Zahnrad → Verkaufte SP einen Meilenstein oder „Gesamt“ ein, dann zeigt das Burn-up dessen Verlauf.', {}));
+        content.firstChild.className = 'ambient-fin-note';
+        return;
+      }
+      burnupIndex = Math.min(burnupIndex, entries.length - 1);
+      const pick = document.createElement('select');
+      pick.className = FORM_INPUT_CLASSES;
+      pick.setAttribute('aria-label', 'Meilenstein für das Burn-up');
+      entries.forEach(function (e, i) { pick.appendChild(new Option(milestoneSpLabel(e), String(i))); });
+      pick.value = String(burnupIndex);
+      pick.addEventListener('change', function () { burnupIndex = Number(pick.value); renderBurnup(); });
+      content.appendChild(pick);
+      const body = document.createElement('div');
+      applyStyles(body, {display: 'flex', flexDirection: 'column', gap: '1.25rem'});
+      content.appendChild(body);
+      paintBurnup(entries[burnupIndex], body);
+    }
+
+    function paintBurnup(entry, body) {
+      const token = ++burnupToken;
+      body.appendChild(createTextSpan('Lade Tickets …', {}));
+      body.firstChild.className = 'ambient-fin-note';
+      Promise.all([fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(entry.name)),
+        entry.name ? fetchMilestoneDates(projectSettings, entry.name) : Promise.resolve({from: null, due: null})]).then(function (res) {
+        if (token !== burnupToken) return; // inzwischen anderer Eintrag gewählt
+        const total = res[0];
+        const dates = res[1];
+        const now = Date.now();
+        const done = total.items.filter(function (i) { return i.closed || i.labels.some(function (l) { return projectSettings.doneLabels.indexOf(l) >= 0; }); })
+          .map(function (i) { return {sp: i.sp, at: i.at}; });
+        const scope = entry.sold > 0 ? entry.sold : Math.round(total.sp * 10) / 10;
+        const from = dates.from || (done.length ? Math.min.apply(null, done.map(function (i) { return i.at; })) : now - 28 * DAY_MS);
+        const series = burnupSeries(done, from, now);
+        const pending = Math.round(total.items.filter(function (i) {
+          return !i.closed && !i.labels.some(function (l) { return projectSettings.doneLabels.indexOf(l) >= 0; }) && i.labels.some(function (l) { return PO_REVIEW_LABEL.test(l); });
+        }).reduce(function (sum, i) { return sum + i.sp; }, 0) * 10) / 10;
+        const fc = burnupForecast(done, scope, from, now, pending);
+        const price = effectiveSpPrice(projectSettings);
+        const budgetAmount = entry.budget || (entry.sold > 0 && price ? entry.sold * price : 0); // ohne Budget: Erlös aus verkauften SP × VP, wie im Chip
+        const budgetKind = entry.budget ? 'Budget' : 'Erlös';
+        const budgetOn = budgetAmount > 0 && projectSettings.costShow && isFeatureOn('milestoneCost');
+        // Budget-Grenzen: der Eintrag selbst (Budget oder Erlös) und, bei einer Gen, zusätzlich das Gesamtbudget des Projekts
+        const costOn = projectSettings.costShow && isFeatureOn('milestoneCost');
+        const totalEntry = entry.name ? projectSettings.milestoneSp.filter(function (e) { return !e.name && e.budget > 0; })[0] : null;
+        const limits = [];
+        if (budgetOn) {
+          limits.push({tile: budgetKind, short: budgetKind, amount: budgetAmount, from: from, cost: undefined, cls: 'ambient-bu-budget',
+            load: entry.name ? fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { return r.cost; }) : fetchProjectTotalCost(projectSettings).then(function (r) { return r.total; })});
+        }
+        if (totalEntry && costOn) { // Verbrauch des Gesamtbudgets seit Projektstart (frühester Meilenstein-Start)
+          limits.push({tile: 'Gesamtbudget', short: 'Gesamtbudget', amount: totalEntry.budget, from: from, cost: undefined, cls: 'ambient-bu-budget ambient-bu-budget-total',
+            load: Promise.all([fetchProjectTotalCost(projectSettings), Promise.all(projectSettings.milestoneSp.filter(function (e) { return e.name; }).map(function (e) { return fetchMilestoneDates(projectSettings, e.name).catch(function () { return {from: null}; }); }))]).then(function (res) {
+              const starts = res[1].map(function (d) { return d.from; }).filter(Boolean);
+              limits[limits.length - 1].from = starts.length ? Math.min.apply(null, starts) : from;
+              return res[0].total;
+            })});
+        }
+        limits.forEach(function (l) {
+          l.load.then(function (cost) { l.cost = cost; }, function () { l.cost = null; }).then(function () { draw(); });
+        });
+        const draw = function () {
+          if (token !== burnupToken) return;
+          body.textContent = '';
+          limits.forEach(function (l) { l.ts = l.cost === undefined ? null : budgetEndTs(l.amount, l.cost, l.from, now); });
+          const reached = scope > 0 ? Math.round(fc.done / scope * 100) : 0;
+          const summary = document.createElement('div');
+          summary.className = 'ambient-fin-summary';
+          summary.appendChild(tile('Fertig / Scope', fc.done + ' / ' + scope + ' SP', 'Fertige SP (geschlossen oder mit Label der inoffiziellen Closed-Spalte) gegen ' + (entry.sold > 0 ? 'die verkauften SP' : 'alle SP im Board')));
+          summary.appendChild(tile('Verbleibend', fc.remaining + ' SP'));
+          if (fc.pending > 0) summary.appendChild(tile('In PO Review', fc.pending + ' SP', 'Offene Tickets mit dem Label „PO Review“. Im Chart (orange): so weit springt die Linie, wenn sie alle abgenommen werden, und die Prognose von dort' + (fc.pendingTs ? ' (fertig ca. ' + fmtDate(fc.pendingTs) + ')' : '')));
+          summary.appendChild(tile('Scope erreicht', reached + ' %'));
+          summary.appendChild(tile('Tempo', fc.velocity + ' SP/Woche', 'Ø der letzten bis zu 5 Wochen'));
+          summary.appendChild(tile('Fertig ca.', fc.remaining === 0 ? 'erreicht' : fc.doneTs ? fmtDate(fc.doneTs) : '—', 'Prognose aus dem Tempo'));
+          if (!limits.length) summary.appendChild(tile(budgetKind + ' reicht bis', '—', 'Braucht ein Budget oder verkaufte SP mit Verkaufspreis (Einstellungen → Verkaufte SP) und „Kosten anzeigen“'));
+          limits.forEach(function (l) {
+            summary.appendChild(tile(l.tile + ' reicht bis', l.cost === undefined ? '…' : l.ts ? fmtDate(l.ts) : '—', l.tile + ' ' + formatEuro(l.amount) + ', bisher ' + (l.cost ? formatEuro(l.cost) : 'unbekannt (Portal nicht ladbar?)') + ' (Verbrauch bis heute hochgerechnet)'));
+          });
+          body.appendChild(summary);
+          if (dates.from && dates.due && scope > 0) {
+            const planned = scope * Math.min(1, Math.max(0, (now - dates.from) / (dates.due - dates.from)));
+            const gap = Math.round((planned - fc.done) * 10) / 10;
+            const weeksOff = fc.doneTs ? Math.round((fc.doneTs - dates.due) / (7 * DAY_MS)) : null;
+            const note = createTextSpan((gap > 0 ? gap + ' SP hinter Plan' : -gap + ' SP vor Plan') + (fc.doneTs ? ' · Prognose ' + fmtDate(fc.doneTs) + ' – ' + Math.abs(weeksOff) + ' Wochen ' + (weeksOff > 0 ? 'nach' : 'vor') + ' dem Zieldatum (' + fmtDate(dates.due) + ')' : ''), {});
+            note.className = 'ambient-fin-note';
+            body.appendChild(note);
+          }
+          body.appendChild(burnupChart({series: series, scope: scope, fc: fc, from: from, now: now, due: dates.due, plan: Boolean(dates.from && dates.due), limits: limits}));
+          const foot = createTextSpan('Fertig-Datum: Schließdatum, bei Tickets mit Label der inoffiziellen Closed-Spalte das letzte Update.' + (total.truncated ? ' Nur die ersten 1000 Tickets geladen.' : '') + (entry.name && !dates.from ? ' Der Meilenstein hat kein Startdatum: Start = erstes fertiges Ticket, kein Plan-Verlauf.' : ''), {});
+          foot.className = 'ambient-fin-note';
+          body.appendChild(foot);
+        };
+        draw();
+      }).catch(function (err) {
+        if (token !== burnupToken) return;
+        body.textContent = '';
+        const e = createTextSpan('Fehlgeschlagen: ' + ((err && err.message) || 'unbekannt'), {});
+        e.className = 'ambient-fin-error';
+        body.appendChild(e);
+      });
+    }
+
+    // Monotone kubische Kurve (Fritsch-Carlson) durch die Punkte: glatt, überschwingt aber nie, die Werte an den Stützpunkten bleiben exakt
+    function smoothPath(pts) {
+      const n = pts.length;
+      if (n < 3) return pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ',' + p[1]; }).join(' ');
+      const dx = [];
+      const dy = [];
+      const slope = [];
+      for (let i = 0; i < n - 1; i++) {
+        dx.push(pts[i + 1][0] - pts[i][0]);
+        dy.push(pts[i + 1][1] - pts[i][1]);
+        slope.push(dx[i] ? dy[i] / dx[i] : 0);
+      }
+      const m = [slope[0]];
+      for (let i = 1; i < n - 1; i++) m.push(slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2);
+      m.push(slope[n - 2]);
+      for (let i = 0; i < n - 1; i++) {
+        if (slope[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+        const a = m[i] / slope[i];
+        const b = m[i + 1] / slope[i];
+        const h = a * a + b * b;
+        if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * slope[i]; m[i + 1] = t * b * slope[i]; }
+      }
+      let d = 'M' + pts[0][0] + ',' + pts[0][1];
+      for (let i = 0; i < n - 1; i++) {
+        d += ' C' + (pts[i][0] + dx[i] / 3) + ',' + (pts[i][1] + m[i] * dx[i] / 3) + ' ' + (pts[i + 1][0] - dx[i] / 3) + ',' + (pts[i + 1][1] - m[i + 1] * dx[i] / 3) + ' ' + pts[i + 1][0] + ',' + pts[i + 1][1];
+      }
+      return d;
+    }
+
+    // SVG-Diagramm: x = Zeit, y = SP. Linien: Scope, Plan (gestrichelt grau), Ist (grün), Prognose (gestrichelt grün), Zieldatum, Budget-Ende (rot)
+    function burnupChart(d) {
+      const W = 900;
+      const H = 300;
+      const m = {l: 46, r: 18, t: 14, b: 28};
+      const tMin = d.series[0].t;
+      const tMax = Math.min(Math.max(d.due || 0, d.fc.doneTs || 0, Math.max.apply(null, [0].concat(d.limits.map(function (l) { return l.ts || 0; }))), d.now) + 7 * DAY_MS, d.now + 52 * 7 * DAY_MS);
+      const yMax = Math.max(10, Math.ceil(Math.max(d.scope, d.fc.done + d.fc.pending) * 1.1 / 10) * 10);
+      const X = function (t) { return m.l + (Math.min(Math.max(t, tMin), tMax) - tMin) / (tMax - tMin) * (W - m.l - m.r); };
+      const Y = function (v) { return H - m.b - v / yMax * (H - m.t - m.b); };
+      const svg = svgEl('svg', {viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Burn-up', class: 'ambient-burnup'});
+      for (let i = 0; i <= 4; i++) {
+        const v = yMax / 4 * i;
+        svg.appendChild(svgEl('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'ambient-bu-grid'}));
+        svg.appendChild(svgEl('text', {x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end', class: 'ambient-bu-label'}, Math.round(v) + ''));
+      }
+      const weeks = Math.max(1, Math.round((tMax - tMin) / (7 * DAY_MS)));
+      const step = Math.ceil(weeks / 10);
+      for (let t = tMin, i = 0; t <= tMax; t += 7 * DAY_MS * step, i++) {
+        svg.appendChild(svgEl('text', {x: X(t), y: H - 8, 'text-anchor': 'middle', class: 'ambient-bu-label'}, new Date(t).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'})));
+      }
+      const line = function (pts, cls) { return svgEl('polyline', {points: pts.map(function (p) { return X(p[0]) + ',' + Y(p[1]); }).join(' '), class: 'ambient-bu-line ' + cls}); };
+      svg.appendChild(line([[tMin, d.scope], [tMax, d.scope]], 'ambient-bu-scope'));
+      svg.appendChild(svgEl('text', {x: W - m.r, y: Y(d.scope) - 5, 'text-anchor': 'end', class: 'ambient-bu-label'}, 'Scope ' + d.scope + ' SP'));
+      if (d.plan) svg.appendChild(line([[d.from, 0], [d.due, d.scope]], 'ambient-bu-plan'));
+      if (d.due) {
+        svg.appendChild(svgEl('line', {x1: X(d.due), x2: X(d.due), y1: m.t, y2: H - m.b, class: 'ambient-bu-target'}));
+        svg.appendChild(svgEl('text', {x: X(d.due) - 4, y: m.t + 10, 'text-anchor': 'end', class: 'ambient-bu-label'}, 'Ziel ' + fmtDate(d.due)));
+      }
+      d.limits.forEach(function (l, i) {
+        if (!l.ts) return;
+        svg.appendChild(svgEl('line', {x1: X(l.ts), x2: X(l.ts), y1: m.t, y2: H - m.b, class: l.cls}));
+        svg.appendChild(svgEl('text', {x: X(l.ts) - 4, y: H - m.b - 6 - i * 14, 'text-anchor': 'end', class: 'ambient-bu-label'}, l.short + ' leer ' + fmtDate(l.ts)));
+      });
+      if (d.fc.doneTs) svg.appendChild(line([[d.now, d.fc.done], [d.fc.doneTs, d.scope]], 'ambient-bu-forecast'));
+      if (d.fc.pending > 0) { // PO Review: Sprung auf „done + Review“, danach die Prognose von dort
+        const top = Math.min(d.scope, d.fc.done + d.fc.pending);
+        svg.appendChild(line([[d.now, d.fc.done], [d.now, top]], 'ambient-bu-review'));
+        if (d.fc.pendingTs) svg.appendChild(line([[d.now, top], [d.fc.pendingTs, d.scope]], 'ambient-bu-review ambient-bu-review-fc'));
+      }
+      const actual = d.series.map(function (p) { return [X(p.t), Y(p.sp)]; });
+      const curve = smoothPath(actual);
+      svg.appendChild(svgEl('path', {d: curve + ' L' + actual[actual.length - 1][0] + ',' + Y(0) + ' L' + actual[0][0] + ',' + Y(0) + ' Z', class: 'ambient-bu-area'}));
+      svg.appendChild(svgEl('path', {d: curve, class: 'ambient-bu-line ambient-bu-actual'}));
+      const legend = [['ambient-bu-actual', 'Ist'], ['ambient-bu-forecast', 'Prognose'], ['ambient-bu-plan', 'Plan'], ['ambient-bu-review', 'In PO Review'], ['ambient-bu-scope', 'Scope'], ['ambient-bu-target', 'Zieldatum'], ['ambient-bu-budget', 'Budget-Ende'], ['ambient-bu-budget ambient-bu-budget-total', 'Gesamtbudget-Ende']];
+      const box = document.createElement('div');
+      box.className = 'ambient-bu-wrap';
+      box.appendChild(svg);
+      const legendEl = document.createElement('div');
+      legendEl.className = 'ambient-bu-legend';
+      legend.forEach(function (l) {
+        const item = document.createElement('span');
+        const sw = svgEl('svg', {width: 22, height: 8, viewBox: '0 0 22 8'});
+        sw.appendChild(svgEl('line', {x1: 0, x2: 22, y1: 4, y2: 4, class: 'ambient-bu-line ' + l[0]}));
+        item.appendChild(sw);
+        item.appendChild(document.createTextNode(' ' + l[1]));
+        legendEl.appendChild(item);
+      });
+      box.appendChild(legendEl);
+      return box;
+    }
+
     function render() {
+      if (activeTab === 'burnup') return renderBurnup();
       if (periodSpan()) renderMonth();
       else renderTotal();
     }
@@ -7870,7 +8315,8 @@
         const topbar = document.querySelector('header.super-topbar, header[class*="topbar"], .top-bar-fixed');
         panel.style.top = (topbar ? Math.round(topbar.getBoundingClientRect().bottom) + 1 : 49) + 'px';
         if (onOpen) onOpen();
-        load(false);
+        if (activeTab === 'burnup') renderBurnup();
+        else load(false);
       }
       panel.classList.toggle('ambient-open', next);
       button.setAttribute('aria-expanded', String(next));
@@ -7887,7 +8333,10 @@
     close.addEventListener('click', function () { setOpen(false, true); });
     reload.addEventListener('click', function () {
       Object.keys(timesheetCache).forEach(function (k) { delete timesheetCache[k]; });
-      load(true);
+      if (activeTab === 'burnup') {
+        [columnSpCache, genWindowCache, milestoneDatesCache].forEach(function (c) { Object.keys(c).forEach(function (k) { delete c[k]; }); });
+        renderBurnup();
+      } else load(true);
     });
     const onDocumentClick = function (event) {
       if (!open || !event.target.isConnected || button.contains(event.target) || panel.contains(event.target)) return;
@@ -9138,7 +9587,7 @@
     costMarker: '.ambient-be-marker',
     costTooltip: '.ambient-progress-badge .ambient-progress-bar',
     columnCost: '.ambient-column-sp',
-    milestoneCost: '#ambient-milestone-sp .ambient-ms-cost, .ambient-preview-milestone .ambient-ms-cost',
+    milestoneCost: '#ambient-milestone-sp .ambient-ms-cost, #ambient-milestone-sp .ambient-ms-persp, .ambient-preview-milestone .ambient-ms-cost',
     financeButton: '.ambient-preview-finance'
   };
   const PREVIEW_SAMPLE_PROGRESS = {booked: '3.5h', bookedLabel: 'Booked Hours'};
@@ -9697,7 +10146,7 @@
     const hold = createHoldLabelSection(projectSettings);
     // Nach Thema: Verbindung → Schätzung & Verkauf → Karten-Darstellung → Aktionen
     const sales = mergePanelCards('Schätzung & Verkauf', [createBoardEstimateSection(projectSettings), createMilestoneSpSection(projectSettings)]);
-    const display = mergePanelCards('Board-Darstellung', [age.element, hold.element, createClosedDaysSection(projectSettings)]);
+    const display = mergePanelCards('Board-Darstellung', [age.element, hold.element, createClosedDaysSection(projectSettings), createDoneLabelsSection(projectSettings)]);
     panel.appendChild(config.portalCard);
     panel.appendChild(sales);
     panel.appendChild(createCostRatesSection(projectSettings));
@@ -9984,6 +10433,28 @@
     card.element.appendChild(daysRow);
     card.element.appendChild(createTextSpan('Ist das Auge der Closed-Spalte an, läuft das Script nur auf Tickets, die in ' +
       'so vielen Tagen geschlossen wurden (1–' + CLOSED_DAYS_MAX + ').', FIELD_HINT_STYLES));
+    return card.element;
+  }
+
+  // Pro Board: Label(s) der inoffiziellen Closed-Spalte (z. B. „Closed this sprint“): zählen für die Finanzwerte wie geschlossene Tickets
+  function createDoneLabelsSection(projectSettings) {
+    const card = createPanelCard('Inoffizielle Closed-Spalte');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Closed this sprint';
+    input.setAttribute('aria-label', 'Label der inoffiziellen Closed-Spalte');
+    input.className = FORM_INPUT_CLASSES;
+    applyStyles(input, EXPERIMENT_INPUT_STYLES);
+    input.value = projectSettings.doneLabels.join(', ');
+    input.addEventListener('change', function () {
+      projectSettings.doneLabels = parseDoneLabels(input.value);
+      input.value = projectSettings.doneLabels.join(', ');
+      writeProjectConfigEntry(projectSettings.projectKey, {doneLabels: projectSettings.doneLabels.join(', ')});
+      if (rescanHook) rescanHook();
+    });
+    card.element.appendChild(input);
+    card.element.appendChild(createTextSpan('Welches Label ersetzt bei euch die Closed-Spalte (Tickets, die offen bleiben, aber fertig sind)? ' +
+      'Mehrere kommagetrennt. Solche Tickets zählen wie geschlossene; als Datum gilt ihr letztes Update.', FIELD_HINT_STYLES));
     return card.element;
   }
 
