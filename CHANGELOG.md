@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.3
+
+- Tooltip am Fortschrittsbalken übersichtlicher: eine Angabe pro Zeile mit Absätzen (Kosten, Grenze, Abstand/Marge, Stunden, Ladezeit) statt einer langen Zeile.
+- Neue Zeile „Stunden bis zur Grenze“: wie viele Stunden bei den bisherigen Ø-Kosten pro Stunde bis zur Erlös-Grenze erlaubt sind, wie viele schon gebucht wurden und wie viele noch frei sind bzw. drüber liegen. Bei Zeitlimit steht „noch X h“ in der Zeitlimit-Zeile.
+
 ## 2026.12.2
 
 - Kosten pro SP zählen auch offene Tickets mit dem Label deiner inoffiziellen Closed-Spalte (z. B. „Closed this sprint“) als fertig, nicht nur geschlossene. Das Label trägst du pro Board unter „Board-Darstellung → Inoffizielle Closed-Spalte“ ein; als Datum gilt das letzte Update des Tickets. Wirkt auf die Kachel „Kosten pro SP“, „Nicht zugeordnet“ und den Monatstrend.
