@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.4
+
+- Tooltip der Kosten pro SP rechnet jetzt vor: Tickets je Quelle (geschlossen oder Label der inoffiziellen Closed-Spalte) mit SP × Kosten pro SP = Kosten, dazu Summe und Erlös (SP × VP).
+- Bei „Voll-€/SP“ stehen die Projektkosten des Meilenstein-Zeitraums aufgeschlüsselt nach Buchungslabel (Stunden × Satz = Kosten). Alle Labels der Form `#<Ticketnummer>` sind zu einer Zeile „Ticket-Buchungen“ zusammengefasst.
+
 ## 2026.12.3
 
 - Tooltip am Fortschrittsbalken übersichtlicher: eine Angabe pro Zeile mit Absätzen (Kosten, Grenze, Abstand/Marge, Stunden, Ladezeit) statt einer langen Zeile.
