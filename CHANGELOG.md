@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026.12.9
+
+- Burn-up: Die Ergebniszeilen der Kosten pro SP (Kosten ÷ SP = € pro SP) sind groß, fett und in Ampelfarbe, der Erlös steht klein daneben.
+
+## 2026.12.8
+
+- Burn-up: Der Rechenweg der Kosten pro SP steht als zwei Tabellen (Ticket-€/SP je Quelle, Voll-€/SP je Buchungslabel mit Stunden, Satz und Kosten) mit der Rechnung darunter statt als Textblock. Der Tooltip am Board-Chip bleibt Text.
+
+## 2026.12.7
+
+- Voll-€/SP und „Erlös/Budget reicht bis“ eines Meilensteins zählen bei den Ticket-Buchungen (#Nummer) nur noch Tickets dieses Meilensteins oder ohne Meilenstein, nicht mehr die anderer Meilensteine. PO, SCRUM und Meetings zählen weiter komplett. „Gesamt“ bleibt unverändert.
+
+## 2026.12.6
+
+- Burn-up: Bei einem Meilenstein gibt es die Kachel „Kosten pro SP“ mit Ticket-€/SP, darunter Voll-€/SP. Der Tooltip zeigt denselben Rechenweg wie der Chip am Board (je Quelle, Buchungslabel, Erlös).
+
+## 2026.12.5
+
+- Finanzen-Tab: Die Kachel „Kosten pro SP (gesamt)“ zeigt zusätzlich „Voll“: alle Projektkosten des ganzen Projekts (auch PO, SCRUM, Meetings, offene Tickets) ÷ fertige SP, nicht auf einen Meilenstein begrenzt.
+
 ## 2026.12.4
 
 - Tooltip der Kosten pro SP rechnet jetzt vor: Tickets je Quelle (geschlossen oder Label der inoffiziellen Closed-Spalte) mit SP × Kosten pro SP = Kosten, dazu Summe und Erlös (SP × VP).

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.4
+// @version      2026.12.9
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.4';
+  const SCRIPT_VERSION = '2026.12.9';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -364,6 +364,7 @@
       '.ambient-bu-budget-total{stroke:#a02ec3;stroke-dasharray:2 3}' +
       '.ambient-bu-legend{display:flex;flex-wrap:wrap;gap:.25rem 1rem;font-size:.78rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.75rem}' +
+      '.ambient-fin-summary-4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
       '.ambient-fin-tile{display:flex;flex-direction:column;gap:.15rem;padding:.8rem 1rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px}' +
       '.ambient-fin-tile b{font-size:1.05rem;font-weight:600;white-space:nowrap}' +
       '.ambient-fin-sub{font-size:.72rem;line-height:1.3;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
@@ -421,6 +422,15 @@
       '.ambient-fin-row .num{text-align:right;font-variant-numeric:tabular-nums}' +
       '.ambient-fin-role{font-size:.78rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95));overflow-wrap:anywhere}' +
       '.ambient-fin-share{display:flex;flex-direction:column;gap:.15rem;font-size:.78rem}' +
+      '.ambient-fin-calc{display:flex;flex-direction:column;gap:.35rem;font-size:.8rem}' +
+      '.ambient-fin-calc-title{margin-top:.6rem;font-weight:600}' +
+      '.ambient-fin-calc table{border-collapse:collapse;width:100%;max-width:42rem}' +
+      '.ambient-fin-calc th,.ambient-fin-calc td{padding:.25rem .6rem;text-align:left;border-bottom:1px solid var(--gl-border-color-default,rgba(128,128,128,.3))}' +
+      '.ambient-fin-calc th{font-weight:400;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
+      '.ambient-fin-calc .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+      '.ambient-fin-calc tr.sum td{font-weight:600;border-bottom:0}' +
+      '.ambient-fin-calc-result{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem 1rem;margin:.3rem 0 .4rem;font-size:1.15rem;font-weight:700}' +
+      '.ambient-fin-calc-rev{font-size:.8rem;font-weight:400;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-note{padding:0 .25rem;line-height:1.45;font-size:.8rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-error{color:var(--gl-text-color-danger,#dd2b0e)}' +
       '.ambient-header-btn[hidden]{display:none}' +
@@ -3571,13 +3581,14 @@
   function fetchColumnSp(projectPath, query) {
     return memoPromise(columnSpCache, projectPath + '?' + query, 5 * 60 * 1000, function () {
       const patterns = getEstimatePatterns();
-      const total = {sp: 0, issues: 0, missing: 0, truncated: false, iids: [], closed: [], items: []}; // closed: SP je Ticket mit Schließzeit, für SP pro Zeitraum; items: SP je Ticket (at = closed_at, sonst updated_at)
+      const total = {sp: 0, issues: 0, missing: 0, truncated: false, iids: [], msByIid: {}, closed: [], items: []}; // closed: SP je Ticket mit Schließzeit, für SP pro Zeitraum; items: SP je Ticket (at = closed_at, sonst updated_at)
       function loadPage(page) {
         return glApi(projectPath, '/issues?' + query + '&per_page=100&page=' + page, 'SP-Summe').then(function (issues) {
           issues.forEach(function (issue) {
             const estimate = parseEstimate(issue.title || '', patterns);
             total.issues++;
             total.iids.push(issue.iid);
+            total.msByIid[issue.iid] = issue.milestone ? issue.milestone.title : ''; // auch Tickets ohne SP, für die Meilenstein-Zuordnung der Buchungen
             if (estimate.kind === 'sp') {
               const issueSp = parseFloat(estimate.label.replace(',', '.')) || 0;
               total.sp += issueSp;
@@ -3802,7 +3813,15 @@
         if (!dates.from) throw new Error('Meilenstein hat kein Startdatum');
         const from = dates.from;
         const to = Math.min(dates.due || Date.now(), Date.now());
-        return fetchTimesheetRows(projectSettings, monthKeyOf(from), monthKeyOf(to)).then(function (rows) {
+        // Ticket-Buchungen (#123) nur von Tickets dieses Meilensteins oder ohne Meilenstein; PO, SCRUM, Meetings bleiben komplett. Ohne Ticketliste (kein Token) unverändert
+        const msOf = fetchColumnSp(projectSettings.projectPath, 'state=all').then(function (all) {
+          const map = {};
+          Object.keys(all.msByIid).forEach(function (iid) { map['#' + iid] = all.msByIid[iid]; });
+          return map;
+        }, function () { return null; });
+        return Promise.all([fetchTimesheetRows(projectSettings, monthKeyOf(from), monthKeyOf(to)), msOf]).then(function (res) {
+          const ms = res[1];
+          const rows = ms ? res[0].filter(function (r) { return !/^#\d+$/.test(r.tag || '') || !ms[r.tag] || ms[r.tag] === name; }) : res[0];
           const paths = rows.map(function (r) { return r.path; }).filter(function (path, i, all) { return path && all.indexOf(path) === i; });
           return Promise.all(paths.map(function (path) {
             return fetchLevelHistory(projectSettings, path).then(function (history) { return [path, history]; });
@@ -3824,7 +3843,7 @@
                 Object.keys(report.months[m].persons).forEach(function (n) { e.missing = e.missing || report.months[m].persons[n].missing; });
               });
             });
-            return {cost: costInWindow(rows, histories, projectSettings.costPeople, projectSettings.costRoleOverrides, rates, mode, from, to), tags: tags, from: from, to: to};
+            return {scoped: Boolean(ms), cost: costInWindow(rows, histories, projectSettings.costPeople, projectSettings.costRoleOverrides, rates, mode, from, to), tags: tags, from: from, to: to};
           });
         });
       });
@@ -3952,31 +3971,25 @@
             if (d) {
               const price = effectiveSpPrice(projectSettings);
               const st = d.st;
-              const help = '\n\nSo gerechnet:\n• Ticket-€/SP: Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte) ÷ deren SP' + (entry.name ? '\n• Voll-€/SP: alle Projektkosten im Zeitraum des Meilensteins (auch PO, SCRUM, Meetings) ÷ fertige SP dieses Meilensteins und von Tickets ohne Meilenstein' : '') + (price ? '\n\nVerkaufspreis (VP): ' + formatEuro(price) + ' pro SP' : '');
-              if (d.needsToken) chip._perSp = {text: '— €/SP', tone: '', title: 'Braucht API-Token (Zahnrad → Portal-Verbindung).' + help};
-              else if (!st.sp) chip._perSp = {text: '— €/SP', tone: '', title: 'Noch keine fertigen Tickets mit SP.' + help};
+              const bd = perSpBreakdown(projectSettings, entry.name, d, chip._genCost, chip._genFail);
+              if (bd.state) chip._perSp = {text: '— €/SP', tone: '', title: bd.title};
               else {
-                const perSp = st.cost / st.sp;
-                // Voll: alle Projektkosten im Zeitfenster ÷ fertige SP im Fenster von Tickets dieses Meilensteins oder ohne Meilenstein (andere Meilensteine zählen in ihr eigenes Budget)
-              const fullSp = entry.name && chip._genCost ? Math.round(d.all.reduce(function (sum, t) {
-                return (t.ms === entry.name || !t.ms) && t.at >= chip._genCost.from && t.at <= chip._genCost.to ? sum + t.sp : sum;
-              }, 0) * 10) / 10 : 0;
-              const full = fullSp > 0 ? chip._genCost.cost / fullSp : 0;
-              if (full > 0 && st.cost > 0 && st.sp > 0) { // Overhead-Faktor für Karten und Spalten-Header, bei Änderung neu zeichnen
-                const fkey = projectSettings.projectKey || projectSettings.projectPath;
-                const factor = Math.min(20, Math.max(1, Math.round(full / (st.cost / st.sp) * 10) / 10));
-                const byMs = overheadFactors[fkey] || (overheadFactors[fkey] = {});
-                if (byMs[entry.name] !== factor) {
-                  byMs[entry.name] = factor;
-                  setTimeout(function () {
-                    rerenderProgressFromCache();
-                    document.querySelectorAll(SEL.detailWrapper).forEach(function (w) { delete w.dataset.ambientProgressIssueIid; }); // Ticketdetail neu zeichnen
-                    if (rescanHook) rescanHook();
-                  }, 0);
+                const perSp = bd.perSp;
+                const full = bd.full;
+                if (full > 0 && st.cost > 0 && st.sp > 0) { // Overhead-Faktor für Karten und Spalten-Header, bei Änderung neu zeichnen
+                  const fkey = projectSettings.projectKey || projectSettings.projectPath;
+                  const factor = Math.min(20, Math.max(1, Math.round(full / (st.cost / st.sp) * 10) / 10));
+                  const byMs = overheadFactors[fkey] || (overheadFactors[fkey] = {});
+                  if (byMs[entry.name] !== factor) {
+                    byMs[entry.name] = factor;
+                    setTimeout(function () {
+                      rerenderProgressFromCache();
+                      document.querySelectorAll(SEL.detailWrapper).forEach(function (w) { delete w.dataset.ambientProgressIssueIid; }); // Ticketdetail neu zeichnen
+                      if (rescanHook) rescanHook();
+                    }, 0);
+                  }
                 }
-              }
-                chip._perSp = {text: 'Ø ' + formatEuroShort(perSp, 100000) + (full ? ' · Voll ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price),
-                  title: 'Ticket-€/SP: ' + formatEuro(perSp) + '\n' + ticketGroupLines(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)).join('\n') + '\n  Summe: ' + st.tickets + ' Tickets, ' + st.sp + ' SP, ' + formatEuro(st.cost) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' pro SP' + (price ? '\n  Erlös: ' + st.sp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(st.sp * price) : '') + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  Projektkosten ' + new Date(chip._genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(chip._genCost.to).toLocaleDateString('de-DE') + ':\n' + tagCostLines(chip._genCost.tags).join('\n') + '\n  Summe: ' + formatEuro(chip._genCost.cost) + '\n  ' + formatEuro(chip._genCost.cost) + ' ÷ ' + fullSp + ' fertige SP = ' + formatEuro(full) + ' pro SP' + (price ? '\n  Erlös: ' + fullSp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(fullSp * price) : '') : entry.name && chip._genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + chip._genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help};
+                chip._perSp = {text: 'Ø ' + formatEuroShort(perSp, 100000) + (full ? ' · Voll ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price), title: bd.title};
               }
             }
             chip._ambientUpdate();
@@ -4600,8 +4613,78 @@
     return stats;
   }
 
+  // Rechenweg der Kosten pro SP als Tabellen (Burn-up): Ticket-€/SP je Quelle, Voll-€/SP je Buchungslabel, darunter die Rechnung
+  function perSpCalcView(bd) {
+    const wrap = document.createElement('div');
+    wrap.className = 'ambient-fin-calc';
+    function cell(tr, text, cls, tag) { const c = document.createElement(tag || 'td'); c.textContent = text; if (cls) c.className = cls; tr.appendChild(c); return c; }
+    function table(title, head, rows, sum) {
+      const h = document.createElement('div');
+      h.className = 'ambient-fin-calc-title';
+      h.textContent = title;
+      wrap.appendChild(h);
+      const t = document.createElement('table');
+      const hr = document.createElement('tr');
+      head.forEach(function (name, i) { cell(hr, name, i ? 'n' : '', 'th'); });
+      t.appendChild(hr);
+      rows.concat([sum]).forEach(function (r, i, all) {
+        const tr = document.createElement('tr');
+        if (i === all.length - 1) tr.className = 'sum';
+        r.forEach(function (v, j) { cell(tr, v, j ? 'n' : ''); });
+        t.appendChild(tr);
+      });
+      wrap.appendChild(t);
+    }
+    function result(calc, value, revenue) { // Ergebniszeile: Rechnung groß in Ampelfarbe, Erlös klein dahinter
+      const l = document.createElement('div');
+      l.className = 'ambient-fin-calc-result';
+      const main = createTextSpan(calc);
+      main.className = 'ambient-fin-tone ' + costTone(value, bd.price);
+      l.appendChild(main);
+      if (revenue) { const r = createTextSpan(revenue); r.className = 'ambient-fin-calc-rev'; l.appendChild(r); }
+      wrap.appendChild(l);
+    }
+    function line(text, cls) { const l = document.createElement('div'); l.className = cls || 'ambient-fin-calc-line'; l.textContent = text; wrap.appendChild(l); }
+    const st = bd.st;
+    table('Ticket-€/SP: fertige Tickets des Meilensteins', ['Quelle', 'Tickets', 'SP', '€ pro SP', 'Kosten'],
+      bd.rows.map(function (r) { return [r.label, String(r.tickets), String(r.sp), formatEuro(r.perSp), formatEuro(r.cost)]; }),
+      ['Summe', String(st.tickets), String(st.sp), formatEuro(bd.perSp), formatEuro(st.cost)]);
+    result(formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(bd.perSp) + ' pro SP', bd.perSp, bd.price ? 'Erlös ' + st.sp + ' SP × ' + formatEuro(bd.price) + ' VP = ' + formatEuro(st.sp * bd.price) : '');
+    if (bd.full) {
+      const g = bd.genCost;
+      const day = function (ts) { return new Date(ts).toLocaleDateString('de-DE'); };
+      table('Voll-€/SP: alle Projektkosten ' + day(g.from) + ' – ' + day(g.to), ['Posten', 'Stunden', '€ pro h', 'Kosten'],
+        bd.fullRows.map(function (r) { return [r.label + (r.detail ? ' (' + r.detail + ')' : ''), r.hours === null ? '' : String(r.hours), r.more ? '' : r.rate === null ? '?' : formatEuro(r.rate), formatEuro(r.cost)]; }),
+        ['Summe', '', '', formatEuro(g.cost)]);
+      result(formatEuro(g.cost) + ' ÷ ' + bd.fullSp + ' fertige SP = ' + formatEuro(bd.full) + ' pro SP', bd.full, bd.price ? 'Erlös ' + bd.fullSp + ' SP × ' + formatEuro(bd.price) + ' VP = ' + formatEuro(bd.fullSp * bd.price) : '');
+    }
+    if (bd.st.sp < PER_SP_MIN_SP) line('Wenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.');
+    if (bd.st.missing) line(bd.st.missing + ' Tickets ohne Buchungsdaten.');
+    line('Ticket-€/SP: nur Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte). Voll-€/SP: alle Projektkosten im Zeitraum (auch PO, SCRUM, Meetings) ÷ fertige SP des Meilensteins und von Tickets ohne Meilenstein.' + (bd.price ? ' VP: ' + formatEuro(bd.price) + ' pro SP.' : ''), 'ambient-fin-note');
+    return wrap;
+  }
+
+  // Kosten pro SP eines Meilensteins samt Rechenweg (Chip-Tooltip und Burn-up-Kachel): Ticket-€/SP und, mit Zeitfenster-Kosten, Voll-€/SP
+  function perSpBreakdown(projectSettings, name, d, genCost, genFail) {
+    const price = effectiveSpPrice(projectSettings);
+    const st = d.st;
+    const help = '\n\nSo gerechnet:\n• Ticket-€/SP: Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte) ÷ deren SP' + (name ? '\n• Voll-€/SP: alle Projektkosten im Zeitraum des Meilensteins (auch PO, SCRUM, Meetings) ÷ fertige SP dieses Meilensteins und von Tickets ohne Meilenstein' : '') + (price ? '\n\nVerkaufspreis (VP): ' + formatEuro(price) + ' pro SP' : '');
+    if (d.needsToken) return {state: 'token', title: 'Braucht API-Token (Zahnrad → Portal-Verbindung).' + help};
+    if (!st.sp) return {state: 'empty', title: 'Noch keine fertigen Tickets mit SP.' + help};
+    const perSp = st.cost / st.sp;
+    // Voll: alle Projektkosten im Zeitfenster ÷ fertige SP im Fenster von Tickets dieses Meilensteins oder ohne Meilenstein (andere Meilensteine zählen in ihr eigenes Budget)
+    const fullSp = name && genCost ? Math.round(d.all.reduce(function (sum, t) {
+      return (t.ms === name || !t.ms) && t.at >= genCost.from && t.at <= genCost.to ? sum + t.sp : sum;
+    }, 0) * 10) / 10 : 0;
+    const full = fullSp > 0 ? genCost.cost / fullSp : 0;
+    const title = 'Ticket-€/SP: ' + formatEuro(perSp) + '\n' + ticketGroupLines(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)).join('\n') + '\n  Summe: ' + st.tickets + ' Tickets, ' + st.sp + ' SP, ' + formatEuro(st.cost) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' pro SP' + (price ? '\n  Erlös: ' + st.sp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(st.sp * price) : '') + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  Projektkosten ' + new Date(genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(genCost.to).toLocaleDateString('de-DE') + ':\n' + tagCostLines(genCost.tags, genCost.scoped).join('\n') + '\n  Summe: ' + formatEuro(genCost.cost) + '\n  ' + formatEuro(genCost.cost) + ' ÷ ' + fullSp + ' fertige SP = ' + formatEuro(full) + ' pro SP' + (price ? '\n  Erlös: ' + fullSp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(fullSp * price) : '') : name && genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help;
+    return {perSp: perSp, full: full, fullSp: fullSp, st: st, price: price, title: title, genCost: full ? genCost : null,
+      rows: ticketGroupRows(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)),
+      fullRows: full ? tagCostRows(genCost.tags, genCost.scoped) : []};
+  }
+
   // Rechenzeilen je Quelle (geschlossen / ~Label): „4 Tickets in ~Closed mit 10 SP × 250 € = 2.500 €“
-  function ticketGroupLines(tickets, people, internalRates, mode) {
+  function ticketGroupRows(tickets, people, internalRates, mode) {
     const groups = {};
     (tickets || []).forEach(function (t) {
       if (!(t.sp > 0) || !t.hours) return;
@@ -4613,12 +4696,18 @@
     return Object.keys(groups).sort().map(function (k) {
       const g = groups[k];
       const sp = Math.round(g.sp * 10) / 10;
-      return '  ' + g.tickets + ' Tickets ' + (k ? 'mit Label ~' + k : 'geschlossen') + ' mit ' + sp + ' SP × ' + formatEuro(g.cost / sp) + ' = ' + formatEuro(g.cost);
+      return {label: k ? 'Label ~' + k : 'Geschlossen', tickets: g.tickets, sp: sp, perSp: g.cost / sp, cost: g.cost};
+    });
+  }
+
+  function ticketGroupLines(tickets, people, internalRates, mode) {
+    return ticketGroupRows(tickets, people, internalRates, mode).map(function (r) {
+      return '  ' + r.tickets + ' Tickets ' + (r.label.indexOf('Label ~') === 0 ? 'mit ' + r.label : 'geschlossen') + ' mit ' + r.sp + ' SP × ' + formatEuro(r.perSp) + ' = ' + formatEuro(r.cost);
     });
   }
 
   // Rechenzeilen der Projektkosten je Buchungslabel: „  #SCRUM: 120 h × 54 € = 6.480 €“, teuerste zuerst, höchstens 12
-  function tagCostLines(tags) {
+  function tagCostRows(tags, scoped) {
     const merged = {};
     Object.keys(tags || {}).forEach(function (tag) { // #123 → eine Zeile „Ticket-Buchungen“
       const ticket = /^#\d+$/.test(tag);
@@ -4628,13 +4717,20 @@
       e.missing = e.missing || tags[tag].missing;
       e.n++;
     });
-    const list = Object.keys(merged).map(function (tag) { return Object.assign({tag: tag === 'Ticket-Buchungen' ? tag + ' (' + merged[tag].n + ' Tickets)' : tag}, merged[tag]); }).sort(function (a, b) { return b.cost - a.cost; });
-    const lines = list.slice(0, 12).map(function (t) {
-      const h = Math.round(t.hours * 10) / 10;
-      return '  ' + t.tag + ': ' + h + ' h × ' + (t.missing && !t.cost ? '? (kein Satz)' : formatEuro(t.cost / t.hours)) + ' = ' + formatEuro(t.cost);
+    const list = Object.keys(merged).map(function (tag) {
+      const t = merged[tag];
+      return {label: tag, detail: tag === 'Ticket-Buchungen' ? t.n + ' Tickets' + (scoped ? ', nur Tickets des gewählten Meilensteins oder ohne Meilenstein' : '') : '', hours: Math.round(t.hours * 10) / 10, rate: t.missing && !t.cost ? null : t.cost / t.hours, cost: t.cost};
+    }).sort(function (a, b) { return b.cost - a.cost; });
+    const rows = list.slice(0, 12);
+    if (list.length > 12) rows.push({label: '+ ' + (list.length - 12) + ' weitere', detail: '', hours: null, rate: null, cost: list.slice(12).reduce(function (sum, t) { return sum + t.cost; }, 0), more: true});
+    return rows;
+  }
+
+  function tagCostLines(tags, scoped) {
+    return tagCostRows(tags, scoped).map(function (r) {
+      if (r.more) return '  ' + r.label + ': ' + formatEuro(r.cost);
+      return '  ' + r.label + (r.detail ? ' (' + r.detail + ')' : '') + ': ' + r.hours + ' h × ' + (r.rate === null ? '? (kein Satz)' : formatEuro(r.rate)) + ' = ' + formatEuro(r.cost);
     });
-    if (list.length > 12) lines.push('  + ' + (list.length - 12) + ' weitere: ' + formatEuro(list.slice(12).reduce(function (sum, t) { return sum + t.cost; }, 0)));
-    return lines;
   }
 
   // Kosten aller Buchungen im Zeitfenster [from, to] (ts in ms), auch ohne Ticket (PO, SCRUM, Meetings)
@@ -7511,9 +7607,9 @@
     }
 
     const TOKEN_HINT = 'braucht API-Token (Zahnrad → Portal-Verbindung)';
-    const PER_SP_HELP = 'Kosten pro SP = Kosten der Buchungen auf den geschlossenen Tickets (mit SP) ÷ deren Story Points, verglichen mit dem Verkaufspreis (VP) pro SP. Die Kosten gehören zum Zeitraum, in dem das Ticket geschlossen wurde. Nicht zugeordnet = Gesamtkosten minus diese Ticketkosten: offene Tickets, Termine und Rollen ohne Ticket (PO, Design, SM) sowie Tickets ohne SP.';
+    const PER_SP_HELP = 'Kosten pro SP = Kosten der Buchungen auf den geschlossenen Tickets (mit SP) ÷ deren Story Points, verglichen mit dem Verkaufspreis (VP) pro SP. Die Kosten gehören zum Zeitraum, in dem das Ticket geschlossen wurde. Voll (nur „gesamt“) = alle Projektkosten ÷ dieselben SP. Nicht zugeordnet = Gesamtkosten minus diese Ticketkosten: offene Tickets, Termine und Rollen ohne Ticket (PO, Design, SM) sowie Tickets ohne SP.';
 
-    function perSpTile(first, last, spPrice, label, modeText, mode) {
+    function perSpTile(first, last, spPrice, label, modeText, mode, fullCost) {
       const tileEl = tile('Kosten pro SP (' + label + ')', '…', PER_SP_HELP);
       const sub = createTextSpan('VP ' + formatEuro(spPrice));
       sub.className = 'ambient-fin-sub';
@@ -7523,9 +7619,16 @@
         if (st.needsToken) { b.textContent = '—'; sub.textContent = 'VP ' + formatEuro(spPrice) + ' · ' + TOKEN_HINT; return; }
         if (!st.sp) { b.textContent = '—'; sub.textContent = 'VP ' + formatEuro(spPrice) + ' · keine SP geschlossen'; return; }
         const perSp = st.cost / st.sp;
-        b.textContent = formatEuro(perSp);
-        b.className = 'ambient-fin-tone ' + costTone(perSp, spPrice);
+        const fullPerSp = fullCost > 0 ? fullCost / st.sp : 0; // Voll (alle Projektkosten) ist die Zahl, die zählt: groß; Ticket-€/SP nur darunter
+        b.textContent = formatEuro(fullPerSp || perSp);
+        b.className = 'ambient-fin-tone ' + costTone(fullPerSp || perSp, spPrice);
+        if (fullPerSp) b.title = 'ACHTUNG: Das rechnet gesamt (ganzes Projekt) und nicht auf einen Meilenstein begrenzt.\n\nVoll-€/SP = alle Projektkosten ' + formatEuro(fullCost) + ' (auch PO, SCRUM, Meetings, offene Tickets) ÷ ' + st.sp + ' fertige SP = ' + formatEuro(fullPerSp) + ' pro SP. Der Wert am Board-Chip („Voll“) ist dagegen auf den Zeitraum des Meilensteins begrenzt und kann deshalb abweichen.';
         sub.textContent = 'VP ' + formatEuro(spPrice) + ' · ' + st.sp + ' SP, ' + formatEuro(st.cost) + ' auf ' + st.tickets + ' Tickets' + (st.sp < PER_SP_MIN_SP ? ' (wenig Aussage)' : '') + (st.missing ? ' · ' + st.missing + ' ohne Buchungsdaten' : '');
+        if (fullPerSp) {
+          const fullLine = createTextSpan('Voll: ' + formatEuro(fullCost) + ' ÷ ' + st.sp + ' SP · Ticket-€/SP nur ' + formatEuro(perSp));
+          fullLine.className = 'ambient-fin-sub';
+          tileEl.appendChild(fullLine);
+        }
         tileEl.title = 'Kosten pro SP – ' + formatEuro(st.cost) + ' (' + modeText + ') ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' gegen VP ' + formatEuro(spPrice) + (st.truncated ? ' (nur die 300 jüngsten geschlossenen Tickets)' : '') + '. ' + PER_SP_HELP;
       }).catch(function (err) { warn('Kosten pro SP fehlgeschlagen:', err); sub.textContent = 'VP ' + formatEuro(spPrice) + ' · Laden fehlgeschlagen'; });
       return tileEl;
@@ -7605,7 +7708,7 @@
       }
       const spPrice = effectiveSpPrice(projectSettings);
       if (spPrice && model.total > 0 && projectSettings.projectPath) {
-        summary.appendChild(perSpTile(null, null, spPrice, 'gesamt', modeText, mode));
+        summary.appendChild(perSpTile(null, null, spPrice, 'gesamt', modeText, mode, model.total));
         summary.appendChild(unassignedTile(model.total, modeText, mode));
       }
       content.appendChild(summary);
@@ -8126,6 +8229,15 @@
               return res[0].total;
             })});
         }
+        let perSpState = null; // Ticketdaten + Zeitfenster-Kosten des Meilensteins für die Kachel „Kosten pro SP“
+        if (entry.name && costOn && projectSettings.costPeople.length) {
+          loadClosedTickets(projectSettings).then(function (data) {
+            const own = data.tickets.filter(function (t) { return t.ms === entry.name; });
+            perSpState = {needsToken: data.needsToken, all: data.tickets, own: own, st: closedTicketStats(own, null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
+            draw();
+            return fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { perSpState.genCost = r; }, function (err) { perSpState.genFail = (err && err.message) || 'unbekannt'; });
+          }).then(function () { if (perSpState) draw(); }, function (err) { warn('Kosten pro SP (Burn-up) fehlgeschlagen:', err); });
+        }
         limits.forEach(function (l) {
           l.load.then(function (cost) { l.cost = cost; }, function () { l.cost = null; }).then(function () { draw(); });
         });
@@ -8134,19 +8246,22 @@
           body.textContent = '';
           limits.forEach(function (l) { l.ts = l.cost === undefined ? null : budgetEndTs(l.amount, l.cost, l.from, now); });
           const reached = scope > 0 ? Math.round(fc.done / scope * 100) : 0;
+          // Zwei Reihen mit je 4 Spalten: Umfang, Tempo und Reichweite; Kosten pro SP steht unter dem Chart
           const summary = document.createElement('div');
-          summary.className = 'ambient-fin-summary';
+          summary.className = 'ambient-fin-summary ambient-fin-summary-4';
+          const pace = document.createElement('div');
+          pace.className = 'ambient-fin-summary ambient-fin-summary-4';
           summary.appendChild(tile('Fertig / Scope', fc.done + ' / ' + scope + ' SP', 'Fertige SP (geschlossen oder mit Label der inoffiziellen Closed-Spalte) gegen ' + (entry.sold > 0 ? 'die verkauften SP' : 'alle SP im Board')));
           summary.appendChild(tile('Verbleibend', fc.remaining + ' SP'));
           if (fc.pending > 0) summary.appendChild(tile('In PO Review', fc.pending + ' SP', 'Offene Tickets mit dem Label „PO Review“. Im Chart (orange): so weit springt die Linie, wenn sie alle abgenommen werden, und die Prognose von dort' + (fc.pendingTs ? ' (fertig ca. ' + fmtDate(fc.pendingTs) + ')' : '')));
           summary.appendChild(tile('Scope erreicht', reached + ' %'));
-          summary.appendChild(tile('Tempo', fc.velocity + ' SP/Woche', 'Ø der letzten bis zu 5 Wochen'));
-          summary.appendChild(tile('Fertig ca.', fc.remaining === 0 ? 'erreicht' : fc.doneTs ? fmtDate(fc.doneTs) : '—', 'Prognose aus dem Tempo'));
-          if (!limits.length) summary.appendChild(tile(budgetKind + ' reicht bis', '—', 'Braucht ein Budget oder verkaufte SP mit Verkaufspreis (Einstellungen → Verkaufte SP) und „Kosten anzeigen“'));
+          pace.appendChild(tile('Tempo', fc.velocity + ' SP/Woche', 'Ø der letzten bis zu 5 Wochen'));
+          pace.appendChild(tile('Fertig ca.', fc.remaining === 0 ? 'erreicht' : fc.doneTs ? fmtDate(fc.doneTs) : '—', 'Prognose aus dem Tempo'));
+          if (!limits.length) pace.appendChild(tile(budgetKind + ' reicht bis', '—', 'Braucht ein Budget oder verkaufte SP mit Verkaufspreis (Einstellungen → Verkaufte SP) und „Kosten anzeigen“'));
           limits.forEach(function (l) {
-            summary.appendChild(tile(l.tile + ' reicht bis', l.cost === undefined ? '…' : l.ts ? fmtDate(l.ts) : '—', l.tile + ' ' + formatEuro(l.amount) + ', bisher ' + (l.cost ? formatEuro(l.cost) : 'unbekannt (Portal nicht ladbar?)') + ' (Verbrauch bis heute hochgerechnet)'));
+            pace.appendChild(tile(l.tile + ' reicht bis', l.cost === undefined ? '…' : l.ts ? fmtDate(l.ts) : '—', l.tile + ' ' + formatEuro(l.amount) + ', bisher ' + (l.cost ? formatEuro(l.cost) : 'unbekannt (Portal nicht ladbar?)') + ' (Verbrauch bis heute hochgerechnet)'));
           });
-          body.appendChild(summary);
+          [summary, pace].forEach(function (row) { if (row.children.length) body.appendChild(row); });
           if (dates.from && dates.due && scope > 0) {
             const planned = scope * Math.min(1, Math.max(0, (now - dates.from) / (dates.due - dates.from)));
             const gap = Math.round((planned - fc.done) * 10) / 10;
@@ -8156,6 +8271,17 @@
             body.appendChild(note);
           }
           body.appendChild(burnupChart({series: series, scope: scope, fc: fc, from: from, now: now, due: dates.due, plan: Boolean(dates.from && dates.due), limits: limits}));
+          if (perSpState) { // Kosten pro SP dieses Meilensteins: große Zahl = Voll, darunter der Rechenweg als Text
+            const bd = perSpBreakdown(projectSettings, entry.name, perSpState, perSpState.genCost, perSpState.genFail);
+            const ps = tile('Kosten pro SP', bd.state ? '—' : formatEuro(bd.full || bd.perSp));
+            ps.style.maxWidth = '16rem';
+            if (!bd.state) {
+              ps.querySelector('b').className = 'ambient-fin-tone ' + costTone(bd.full || bd.perSp, bd.price);
+              if (bd.full) { const fl = createTextSpan('Voll (Meilenstein-Zeitraum) · Ticket-€/SP nur ' + formatEuro(bd.perSp)); fl.className = 'ambient-fin-sub'; ps.appendChild(fl); }
+            }
+            body.appendChild(ps);
+            body.appendChild(bd.state ? createTextSpan(bd.title, {}) : perSpCalcView(bd));
+          }
           const foot = createTextSpan('Fertig-Datum: Schließdatum, bei Tickets mit Label der inoffiziellen Closed-Spalte das letzte Update.' + (total.truncated ? ' Nur die ersten 1000 Tickets geladen.' : '') + (entry.name && !dates.from ? ' Der Meilenstein hat kein Startdatum: Start = erstes fertiges Ticket, kein Plan-Verlauf.' : ''), {});
           foot.className = 'ambient-fin-note';
           body.appendChild(foot);
