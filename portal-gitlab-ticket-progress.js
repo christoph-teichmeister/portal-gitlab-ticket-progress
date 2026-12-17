@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.3
+// @version      2026.12.4
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.3';
+  const SCRIPT_VERSION = '2026.12.4';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -3749,14 +3749,14 @@
       const queries = [buildColumnIssueQuery('', null)].concat(labels.map(function (label) { return buildColumnIssueQuery('', label); }));
       return Promise.all(queries.map(function (q) { return fetchColumnSp(projectSettings.projectPath, q); })).then(function (results) {
         const byIid = {};
-        results.forEach(function (r) { r.items.forEach(function (c) { if (c.sp > 0 && !byIid[c.iid]) byIid[c.iid] = c; }); });
+        results.forEach(function (r, qi) { r.items.forEach(function (c) { if (c.sp > 0 && !byIid[c.iid]) { c.src = qi ? labels[qi - 1] : ''; byIid[c.iid] = c; } }); }); // src: '' = geschlossen, sonst das Done-Label
         const all = Object.keys(byIid).map(function (iid) { return byIid[iid]; }).sort(function (a, b) { return b.at - a.at; });
         // ponytail: höchstens 300 Tickets nachladen (je eine Portal-Anfrage ohne API-Token); mehr, wenn gebraucht
         const list = all.slice(0, 300);
         const closed = {truncated: results.some(function (r) { return r.truncated; }), closed: all};
         let needsToken = false;
         return Promise.all(list.map(function (c) {
-          const make = function (hours) { return {iid: c.iid, sp: c.sp, at: c.at, ms: c.ms, hours: hours}; };
+          const make = function (hours) { return {iid: c.iid, sp: c.sp, at: c.at, ms: c.ms, src: c.src, hours: hours}; };
           const key = buildProgressCacheKey(projectSettings, c.iid);
           const url = buildPortalUrl(projectSettings, c.iid);
           const cached = key && getProgressCacheEntry(key);
@@ -3809,7 +3809,22 @@
           })).then(function (pairs) {
             const histories = {};
             pairs.forEach(function (pair) { histories[pair[0]] = pair[1]; });
-            return {cost: costInWindow(rows, histories, projectSettings.costPeople, projectSettings.costRoleOverrides, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings), from, to), from: from, to: to};
+            const inside = rows.filter(function (r) { return r.ts >= from && r.ts <= to; });
+            const mode = effectiveCostMode(projectSettings);
+            const rates = readInternalRates(projectSettings.projectKey);
+            const tags = {}; // je Buchungslabel (#123, #SCRUM, …) Stunden und Kosten im Fenster, für die Rechenzeilen im Tooltip
+            const byTag = {};
+            inside.forEach(function (r) { (byTag[r.tag || 'ohne Label'] = byTag[r.tag || 'ohne Label'] || []).push(r); });
+            Object.keys(byTag).forEach(function (tag) {
+              const report = buildMonthReport(byTag[tag], histories, projectSettings.costPeople, projectSettings.costRoleOverrides, rates, mode);
+              const e = tags[tag] = {hours: 0, cost: 0, missing: false};
+              Object.keys(report.months).forEach(function (m) {
+                e.hours += report.months[m].hours;
+                e.cost += report.months[m].cost;
+                Object.keys(report.months[m].persons).forEach(function (n) { e.missing = e.missing || report.months[m].persons[n].missing; });
+              });
+            });
+            return {cost: costInWindow(rows, histories, projectSettings.costPeople, projectSettings.costRoleOverrides, rates, mode, from, to), tags: tags, from: from, to: to};
           });
         });
       });
@@ -3961,13 +3976,14 @@
                 }
               }
                 chip._perSp = {text: 'Ø ' + formatEuroShort(perSp, 100000) + (full ? ' · Voll ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price),
-                  title: 'Ticket-€/SP: ' + formatEuro(perSp) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP auf ' + st.tickets + ' Tickets' + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  ' + formatEuro(chip._genCost.cost) + ' Projektkosten (' + new Date(chip._genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(chip._genCost.to).toLocaleDateString('de-DE') + ')\n  ÷ ' + fullSp + ' fertige SP' : entry.name && chip._genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + chip._genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help};
+                  title: 'Ticket-€/SP: ' + formatEuro(perSp) + '\n' + ticketGroupLines(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)).join('\n') + '\n  Summe: ' + st.tickets + ' Tickets, ' + st.sp + ' SP, ' + formatEuro(st.cost) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' pro SP' + (price ? '\n  Erlös: ' + st.sp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(st.sp * price) : '') + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  Projektkosten ' + new Date(chip._genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(chip._genCost.to).toLocaleDateString('de-DE') + ':\n' + tagCostLines(chip._genCost.tags).join('\n') + '\n  Summe: ' + formatEuro(chip._genCost.cost) + '\n  ' + formatEuro(chip._genCost.cost) + ' ÷ ' + fullSp + ' fertige SP = ' + formatEuro(full) + ' pro SP' + (price ? '\n  Erlös: ' + fullSp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(fullSp * price) : '') : entry.name && chip._genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + chip._genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help};
               }
             }
             chip._ambientUpdate();
           };
           loadClosedTickets(projectSettings).then(function (data) {
-            chip._perSpSt = {needsToken: data.needsToken, all: data.tickets, st: closedTicketStats(data.tickets.filter(function (t) { return mine[t.iid]; }), null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
+            const own = data.tickets.filter(function (t) { return mine[t.iid]; });
+            chip._perSpSt = {needsToken: data.needsToken, all: data.tickets, own: own, st: closedTicketStats(own, null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
             chip._updatePerSp();
             if (entry.name) { // Voll-€/SP braucht das Zeitfenster des Meilensteins
               fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { chip._genCost = r; chip._updatePerSp(); })
@@ -4582,6 +4598,43 @@
     stats.sp = Math.round(stats.sp * 10) / 10;
     stats.cost = Math.round(stats.cost * 100) / 100;
     return stats;
+  }
+
+  // Rechenzeilen je Quelle (geschlossen / ~Label): „4 Tickets in ~Closed mit 10 SP × 250 € = 2.500 €“
+  function ticketGroupLines(tickets, people, internalRates, mode) {
+    const groups = {};
+    (tickets || []).forEach(function (t) {
+      if (!(t.sp > 0) || !t.hours) return;
+      const g = groups[t.src || ''] || (groups[t.src || ''] = {tickets: 0, sp: 0, cost: 0});
+      g.tickets++;
+      g.sp += t.sp;
+      g.cost += computeTicketCost(t.hours, people, internalRates, mode).cost;
+    });
+    return Object.keys(groups).sort().map(function (k) {
+      const g = groups[k];
+      const sp = Math.round(g.sp * 10) / 10;
+      return '  ' + g.tickets + ' Tickets ' + (k ? 'mit Label ~' + k : 'geschlossen') + ' mit ' + sp + ' SP × ' + formatEuro(g.cost / sp) + ' = ' + formatEuro(g.cost);
+    });
+  }
+
+  // Rechenzeilen der Projektkosten je Buchungslabel: „  #SCRUM: 120 h × 54 € = 6.480 €“, teuerste zuerst, höchstens 12
+  function tagCostLines(tags) {
+    const merged = {};
+    Object.keys(tags || {}).forEach(function (tag) { // #123 → eine Zeile „Ticket-Buchungen“
+      const ticket = /^#\d+$/.test(tag);
+      const e = merged[ticket ? 'Ticket-Buchungen' : tag] || (merged[ticket ? 'Ticket-Buchungen' : tag] = {hours: 0, cost: 0, missing: false, n: 0});
+      e.hours += tags[tag].hours;
+      e.cost += tags[tag].cost;
+      e.missing = e.missing || tags[tag].missing;
+      e.n++;
+    });
+    const list = Object.keys(merged).map(function (tag) { return Object.assign({tag: tag === 'Ticket-Buchungen' ? tag + ' (' + merged[tag].n + ' Tickets)' : tag}, merged[tag]); }).sort(function (a, b) { return b.cost - a.cost; });
+    const lines = list.slice(0, 12).map(function (t) {
+      const h = Math.round(t.hours * 10) / 10;
+      return '  ' + t.tag + ': ' + h + ' h × ' + (t.missing && !t.cost ? '? (kein Satz)' : formatEuro(t.cost / t.hours)) + ' = ' + formatEuro(t.cost);
+    });
+    if (list.length > 12) lines.push('  + ' + (list.length - 12) + ' weitere: ' + formatEuro(list.slice(12).reduce(function (sum, t) { return sum + t.cost; }, 0)));
+    return lines;
   }
 
   // Kosten aller Buchungen im Zeitfenster [from, to] (ts in ms), auch ohne Ticket (PO, SCRUM, Meetings)
@@ -6648,6 +6701,7 @@
   const timesheetCache = {}; // key → {at, rows}
 
   // Alle Timesheets des Projekts im Zeitraum (50 je Seite), über den Portal-Limiter
+  let timesheetKeysLogged = false;
   function fetchTimesheetRows(projectSettings, firstKey, lastKey, onProgress) {
     const base = getPortalBaseUrl(projectSettings);
     if (!base || !projectSettings.projectId) return Promise.reject({message: 'Portal-URL und Projekt-ID in den Einstellungen eintragen'});
@@ -6683,9 +6737,10 @@
       });
     };
     const toRows = function (results) {
+      if (results && results[0] && !timesheetKeysLogged) { timesheetKeysLogged = true; log('Timesheet-Felder:', Object.keys(results[0]).join(', ')); }
       return (results || []).map(function (r) {
         const link = /href="?(\/account\/employee\/detail\/\d+\/?)/.exec(String(r.employee || ''));
-        return {name: String(r.employee_name || '').trim(), path: link ? link[1] : '', ts: parseBookingDate(r.start_date), hours: parseHoursHM(r.hours_spent)};
+        return {name: String(r.employee_name || '').trim(), path: link ? link[1] : '', ts: parseBookingDate(r.start_date), hours: parseHoursHM(r.hours_spent), tag: String(r.booking_tag || r.booking_tags || r.tag || '').replace(/<[^>]*>/g, '').trim()};
       }).filter(function (r) { return r.name && r.ts && r.hours !== null; });
     };
     return getPage(0).then(function (first) {
