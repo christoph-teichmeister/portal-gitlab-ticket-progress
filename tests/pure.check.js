@@ -22,7 +22,7 @@ const names = ['parseVersionSegments', 'isRemoteVersionGreater', 'formatDuration
   'normalizeListNameForMatching', 'normalizeLabelNameForMatching', 'parseTicketActions', 'assigneeSortKey', 'planReorder',
   'parseLooseNumber', 'extractHourNumber', 'computeEnteredAt', 'parseEstimatePatterns', 'parseEstimate', 'relativeLuminance',
   'parseCssColorToRgb', 'getContrastTextColor', 'formatBookedHoursDisplay', 'isNumericId',
-  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'parseDoneLabels', 'mapApiProgress', 'normalizeMilestoneSp', 'percentOf', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'costInWindow', 'burnupSeries', 'burnupForecast', 'budgetEndTs', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
+  'parseExtraProjectIds', 'activityTone', 'newestTimestamp', 'parseBookingDate', 'extraProjectIdsFromConfig', 'buildColumnIssueQuery', 'clampClosedDays', 'parseDoneLabels', 'clampPercent', 'weightedDoneSp', 'mapApiProgress', 'normalizeMilestoneSp', 'entryMembers', 'msMatches', 'percentOf', 'milestoneSpToShow', 'milestoneSpQuery', 'sumHoursByEmployee', 'personHourlyRate', 'computeTicketCost', 'buildCostInfo', 'formatEuro', 'formatSignedEuro', 'formatEuroShort', 'costTooltipSuffix', 'marginLabel', 'buildRoleShares', 'closedSpInSpan', 'closedTicketStats', 'costInWindow', 'burnupSeries', 'burnupForecast', 'budgetEndTs', 'financeCostMode', 'parseProjectFinanceFromHtml', 'buildFinanceRows', 'effectiveSpPrice', 'parseHoursHM', 'monthKeyOf', 'addMonthsKey', 'monthLabel', 'monthRangeParams', 'roleAtDate', 'buildMonthReport', 'adminRatesFromRows', 'escalationLimitsFromFields', 'limitForSp', 'parseQuotaText', 'monthSpanLength', 'resolvePeriodSpan', 'sumMonthSpan', 'effectiveCostMode', 'formatStand', 'isInternalCategory', 'formatHours', 'parseChangelog', 'summarizeChangelogNotes'];
 const isExp = function () { return false; };
 const patternsStart = source.indexOf('  const DEFAULT_ESTIMATE_PATTERNS');
 const defaultPatterns = source.slice(patternsStart, source.indexOf(';\n', patternsStart) + 1);
@@ -36,6 +36,12 @@ const f = fn(isExp, function (key, fallback) { return fallback; }, noop, noop, n
 assert.strictEqual(f.isRemoteVersionGreater('2026.10.5', '2026.10.4'), true);
 assert.strictEqual(f.isRemoteVersionGreater('2026.10.4', '2026.10.4'), false);
 assert.strictEqual(f.isRemoteVersionGreater('2026.9.9', '2026.10.1'), false);
+
+assert.strictEqual(f.clampPercent(undefined), 0);
+assert.strictEqual(f.clampPercent('45'), 45);
+assert.strictEqual(f.clampPercent(250), 100);
+assert.strictEqual(f.weightedDoneSp(22, 22, 45), 31.9); // Project Memory: 22 fertig + 45 % von 22 SP in PO Review
+assert.strictEqual(f.weightedDoneSp(17, 22, 0), 17);
 
 assert.strictEqual(f.clampClosedDays(undefined), 28);
 assert.strictEqual(f.clampClosedDays('14'), 14);
@@ -206,7 +212,12 @@ console.log('mapApiProgress ok');
 // Meilenstein-SP: kaputte Einträge fallen raus, „nur Board-Filter“ zeigt nur den gefilterten Meilenstein
 {
   const entries = f.normalizeMilestoneSp([{name: ' M1 ', sold: '10', budget: '5000'}, {name: 'M2', sold: 5, show: false}, {name: '', sold: 20}, {name: 'M3', sold: 'x'}, {name: 'M4', sold: ''}, null]);
-  assert.deepStrictEqual(entries, [{name: 'M1', sold: 10, show: true, budget: 5000}, {name: 'M2', sold: 5, show: false, budget: null}, {name: '', sold: 20, show: true, budget: null}]);
+  assert.deepStrictEqual(entries, [{name: 'M1', sold: 10, show: true, budget: 5000, members: []}, {name: 'M2', sold: 5, show: false, budget: null, members: []}, {name: '', sold: 20, show: true, budget: null, members: []}]);
+  const ps = {milestoneSp: f.normalizeMilestoneSp([{name: 'M1', sold: 3}, {name: 'G', sold: 8, members: ['M1', ' M2 ']}])};
+  assert.strictEqual(f.msMatches(ps, 'M1', 'M1'), true);
+  assert.strictEqual(f.msMatches(ps, 'M1', 'M2'), false);
+  assert.strictEqual(f.msMatches(ps, 'G', 'M2'), true); // Gruppe: Ticket eines ihrer Meilensteine
+  assert.strictEqual(f.msMatches(ps, 'G', 'M3'), false);
   assert.deepStrictEqual(f.normalizeMilestoneSp('kaputt'), []);
   assert.deepStrictEqual(f.milestoneSpToShow(entries, '', false).map(function (e) { return e.name; }), ['M1', '']);
   assert.deepStrictEqual(f.milestoneSpToShow(entries, '?milestone_title=M1', true).map(function (e) { return e.name; }), ['M1', '']);
