@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.12
+
+- Intern: Eingabefelder der Einstellungen (Grundstil, feste Breiten) sind jetzt Klassen im Stylesheet. Keine sichtbare Änderung.
+
+## 2026.12.11
+
+- Intern: wiederholte Inline-Styles (Flex-Zeile, negativer Rand der Einstellungs-Schalter) sind jetzt Klassen im Stylesheet. Keine sichtbare Änderung.
+
 ## 2026.12.10
 
 - Der Overhead-Faktor (Erlös-Grenze, roter Strich an Tickets und Spalten-Headern) zählt PO-Review-Tickets mit Kosten und SP im selben Prozentsatz wie Voll-€/SP, statt sie nur auf der Voll-Seite zu berücksichtigen.
