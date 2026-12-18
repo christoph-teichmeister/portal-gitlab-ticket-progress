@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.10
+// @version      2026.12.12
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.10';
+  const SCRIPT_VERSION = '2026.12.12';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -123,6 +123,10 @@
     style.id = 'ambient-progress-styles';
     style.textContent =
       '.ambient-btn{min-width:24px;min-height:24px;box-sizing:border-box}' +
+      '.ambient-row{display:flex;align-items:center;gap:.5rem}' +
+      '.ambient-bleed{margin:0 -1.1rem}' +
+      '.ambient-input{padding:.4rem .6rem;font-size:.9rem;width:100%;box-sizing:border-box}' +
+      '.ambient-w5{width:5rem}.ambient-w65{width:6.5rem}.ambient-fixed{flex:0 0 auto}' +
       '#ambient-progress-toolbar button:focus-visible,#ambient-progress-toolbar summary:focus-visible,' +
       '#ambient-progress-toolbar input:focus-visible,#ambient-progress-toolbar textarea:focus-visible,' +
       '#ambient-progress-finance button:focus-visible,#ambient-progress-finance select:focus-visible,#ambient-progress-settings button:focus-visible,#ambient-progress-settings summary:focus-visible,' +
@@ -9735,13 +9739,6 @@
   }
 
   const FORM_INPUT_CLASSES = 'form-control gl-form-input';
-  const EXPERIMENT_INPUT_STYLES = {
-    padding: '0.4rem 0.6rem',
-    fontSize: '0.9rem',
-    width: '100%',
-    boxSizing: 'border-box'
-  };
-
   // options: placeholder, hint (Text unter dem Feld), chip (z. B. „alle Boards" hinter dem Label)
   function createExperimentButton(text, title, onClick) {
     const button = document.createElement('button');
@@ -10619,7 +10616,8 @@
     textarea.spellcheck = false;
     textarea.setAttribute('aria-label', 'Schätzungs-Muster');
     textarea.value = String(expSetting('estimatePatterns', DEFAULT_ESTIMATE_PATTERNS));
-    applyStyles(textarea, Object.assign({}, EXPERIMENT_INPUT_STYLES, {fontFamily: 'monospace', fontSize: '0.8rem', resize: 'none', fieldSizing: 'content', minHeight: '3.5rem'}));
+    textarea.classList.add('ambient-input');
+    applyStyles(textarea, {fontFamily: 'monospace', fontSize: '0.8rem', resize: 'none', fieldSizing: 'content', minHeight: '3.5rem'});
     group.list.appendChild(textarea);
 
     const footer = document.createElement('div');
@@ -10730,7 +10728,7 @@
       writeProjectConfigEntry(projectSettings.projectKey, {estimateEnabled: value});
       applyExperimentChange();
     }, {desc: 'Aus, wenn dieses Board keine SP/Timeboxen nutzt. Der globale Schalter liegt unter Anzeige → Board-Karten.'});
-    toggle.style.margin = '0 -1.1rem';
+    toggle.classList.add('ambient-bleed');
     card.element.appendChild(toggle);
     return card.element;
   }
@@ -10745,7 +10743,7 @@
     input.step = '1';
     input.setAttribute('aria-label', 'Tage zurück in der Closed-Spalte');
     input.className = FORM_INPUT_CLASSES;
-    applyStyles(input, EXPERIMENT_INPUT_STYLES);
+    input.classList.add('ambient-input');
     input.value = String(projectSettings.closedDays || CLOSED_DAYS_DEFAULT);
     input.addEventListener('change', function () {
       const days = clampClosedDays(input.value);
@@ -10755,9 +10753,9 @@
       if (rescanHook) rescanHook();
     });
     const daysRow = document.createElement('div');
-    applyStyles(daysRow, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+    daysRow.classList.add('ambient-row');
     daysRow.appendChild(createTextSpan('Nur Tickets der letzten', {fontSize: '0.9rem'}));
-    input.style.width = '5rem';
+    input.classList.add('ambient-w5');
     daysRow.appendChild(input);
     daysRow.appendChild(createTextSpan('Tage', {fontSize: '0.9rem'}));
     card.element.appendChild(daysRow);
@@ -10774,7 +10772,7 @@
     input.placeholder = 'Closed this sprint';
     input.setAttribute('aria-label', 'Label der inoffiziellen Closed-Spalte');
     input.className = FORM_INPUT_CLASSES;
-    applyStyles(input, EXPERIMENT_INPUT_STYLES);
+    input.classList.add('ambient-input');
     input.value = projectSettings.doneLabels.join(', ');
     input.addEventListener('change', function () {
       projectSettings.doneLabels = parseDoneLabels(input.value);
@@ -10917,7 +10915,7 @@
       }
       names.forEach(function (role) {
         const row = document.createElement('div');
-        applyStyles(row, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+        row.classList.add('ambient-row');
         const dailies = roles[role].map(function (p) { return p.daily; }).filter(function (d) { return d > 0; });
         const external = dailies.length ? Math.min.apply(null, dailies) / HOURS_PER_DAY : null;
         const label = document.createElement('span'); // Rolle, darunter die Personen, wegen denen sie geladen wurde
@@ -10934,9 +10932,9 @@
           ext.setAttribute('aria-label', 'Externer Stundensatz für ' + role);
           ext.title = 'Das Portal nennt für diese Rolle keinen Tagessatz. Hier den externen €/h-Satz eintragen (Tagessatz = €/h × ' + HOURS_PER_DAY + ').';
           ext.className = FORM_INPUT_CLASSES;
-          applyStyles(ext, EXPERIMENT_INPUT_STYLES);
+          ext.classList.add('ambient-input');
           ext.style.width = '6.8rem';
-          ext.style.flex = '0 0 auto';
+          ext.classList.add('ambient-fixed');
           onTyped(ext, function () {
             const hourly = Number(ext.value);
             const daily = ext.value !== '' && Number.isFinite(hourly) && hourly > 0 ? hourly * HOURS_PER_DAY : null;
@@ -10959,9 +10957,9 @@
         input.value = rates[role] === undefined ? '' : String(rates[role]);
         input.setAttribute('aria-label', 'Interner Stundensatz für ' + role);
         input.className = FORM_INPUT_CLASSES;
-        applyStyles(input, EXPERIMENT_INPUT_STYLES);
-        input.style.width = '6.5rem';
-        input.style.flex = '0 0 auto';
+        input.classList.add('ambient-input');
+        input.classList.add('ambient-w65');
+        input.classList.add('ambient-fixed');
         onTyped(input, function () {
           const next = readInternalRates(projectSettings.projectKey);
           if (input.value === '' || !Number.isFinite(Number(input.value))) delete next[role];
@@ -11045,7 +11043,7 @@
       saveProject();
       validate();
     }, {desc: 'An (Standard): Tagessatz aus dem Portal ÷ 8, so bleibt der Abstand zum Verkaufspreis pro SP vergleichbar (Querfinanzierung der Supportrollen steckt im Satz). Aus: interne €/h, nur für die interne Kostenrechnung.'});
-    external.style.margin = '0 -1.1rem';
+    external.classList.add('ambient-bleed');
 
     const show = makeSwitch('Kosten anzeigen', projectSettings.costShow, function (value) {
       projectSettings.costShow = value;
@@ -11054,12 +11052,12 @@
       document.dispatchEvent(new Event('ambient-cost-show')); // Finanz-Button ein-/ausblenden
       show.dispatchEvent(new Event('ambient-rest-refresh'));
     }, {desc: 'Hauptschalter: Kosten, Marge und Break-even auf Karten, im Meilenstein-Chip und in den Spalten-Headern sowie das Finanz-Dashboard. Standard aus, damit nichts bei einem Screenshare auffällt.'});
-    show.style.margin = '0 -1.1rem';
+    show.classList.add('ambient-bleed');
 
     // Anzeige des Ergebnisses: Dropdown statt Schalter; wirkt nur mit Erlös (SP-basierte Abrechnung)
     const split = document.createElement('div');
     split.className = 'ambient-setting-row';
-    split.style.margin = '0 -1.1rem';
+    split.classList.add('ambient-bleed');
     split.appendChild(createRowText('Ergebnis anzeigen als', 'Nur mit SP-basierter Abrechnung (ohne Erlös gibt es nur Kosten). Auf der Karte und im Meilenstein-Chip.'));
     const splitSelect = createListbox('Ergebnis anzeigen als', [[0, 'Marge (+340 €)'], [1, 'Kosten / Erlös (722 € / 2.700 €)']]);
     splitSelect.value = projectSettings.costSplit ? 1 : 0;
@@ -11070,14 +11068,14 @@
     split.appendChild(splitSelect.element);
 
     const priceRow = document.createElement('div');
-    applyStyles(priceRow, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+    priceRow.classList.add('ambient-row');
     const spPricingSwitch = makeSwitch('Story-Point-basierte Abrechnung', projectSettings.spPricing, function (value) {
       projectSettings.spPricing = value;
       updatePriceState();
       saveProject();
       validate();
     }, {desc: 'Ja: Erlös je Ticket = SP × Verkaufspreis pro SP, daraus Marge (intern) bzw. Abstand zum SP-Preis (extern) und Break-even; der Preis ist dann Pflicht. Nein: nur Kosten, Preisfeld ausgegraut.'});
-    spPricingSwitch.style.margin = '0 -1.1rem';
+    spPricingSwitch.classList.add('ambient-bleed');
     const priceInput = document.createElement('input');
     priceInput.type = 'number';
     priceInput.min = '0';
@@ -11086,8 +11084,8 @@
     priceInput.value = projectSettings.spPrice ? String(projectSettings.spPrice) : '';
     priceInput.setAttribute('aria-label', 'Verkaufspreis pro Story Point in Euro');
     priceInput.className = FORM_INPUT_CLASSES;
-    applyStyles(priceInput, EXPERIMENT_INPUT_STYLES);
-    priceInput.style.width = '6.5rem';
+    priceInput.classList.add('ambient-input');
+    priceInput.classList.add('ambient-w65');
     onTyped(priceInput, function () {
       projectSettings.spPrice = Number(priceInput.value) > 0 ? Number(priceInput.value) : null;
       saveProject();
@@ -11098,7 +11096,7 @@
     priceRow.appendChild(createTextSpan('€', FIELD_HINT_STYLES));
     // Gewichtung der SP in PO Review für Voll-€/SP gesamt und die Verkauft-Kachel (wie im Project Memory); 0 = PO Review zählt nicht
     const reviewRow = document.createElement('div');
-    applyStyles(reviewRow, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+    reviewRow.classList.add('ambient-row');
     const reviewInput = document.createElement('input');
     reviewInput.type = 'number';
     reviewInput.min = '0';
@@ -11109,8 +11107,8 @@
     reviewInput.title = 'Mit wie viel Prozent zählen SP offener Tickets mit dem Label „PO Review“ im Finanzen-Tab (Voll-€/SP gesamt, Verkauft-Kachel)? 0 = gar nicht, 100 = wie fertige.';
     reviewInput.setAttribute('aria-label', 'Gewichtung der SP in PO Review in Prozent');
     reviewInput.className = FORM_INPUT_CLASSES;
-    applyStyles(reviewInput, EXPERIMENT_INPUT_STYLES);
-    reviewInput.style.width = '6.5rem';
+    reviewInput.classList.add('ambient-input');
+    reviewInput.classList.add('ambient-w65');
     onTyped(reviewInput, function () {
       projectSettings.poReviewWeight = clampPercent(reviewInput.value);
       writeProjectConfigEntry(projectSettings.projectKey, {poReviewWeight: projectSettings.poReviewWeight});
@@ -11139,7 +11137,7 @@
     const limitBox = document.createElement('div');
     applyStyles(limitBox, {display: 'flex', flexDirection: 'column', gap: '0.5rem', transition: 'opacity .2s ease'});
     const hoursRow = document.createElement('div');
-    applyStyles(hoursRow, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+    hoursRow.classList.add('ambient-row');
     const hoursInput = document.createElement('input');
     hoursInput.type = 'number';
     hoursInput.min = '0.5';
@@ -11147,8 +11145,8 @@
     hoursInput.value = String(projectSettings.hoursPerSp);
     hoursInput.setAttribute('aria-label', 'Standard-Stunden pro Story Point');
     hoursInput.className = FORM_INPUT_CLASSES;
-    applyStyles(hoursInput, EXPERIMENT_INPUT_STYLES);
-    hoursInput.style.width = '6.5rem';
+    hoursInput.classList.add('ambient-input');
+    hoursInput.classList.add('ambient-w65');
     onTyped(hoursInput, function () {
       projectSettings.hoursPerSp = Number(hoursInput.value) > 0 ? Number(hoursInput.value) : DEFAULT_HOURS_PER_SP;
       saveProject();
@@ -11195,7 +11193,7 @@
       saveProject();
       if (value && !projectSettings.escalationLimits.length) loadLimits();
     }, {desc: 'Kundenprojekt nach Zeit: die Karte zeigt gebuchte Stunden / maximale Stunden für die SP (gelb ab der Warnschwelle, rot ab dem Eskalationslimit) und einen Limit-Strich im Balken. Hat Vorrang vor der Marge.'});
-    timeSwitch.style.margin = '0 -1.1rem';
+    timeSwitch.classList.add('ambient-bleed');
     updateLimitState();
 
     // Reihenfolge: Hauptschalter, dann Berechnung (Modus, Sätze), Abrechnung (SP, VP), Darstellung; ohne „Kosten anzeigen“ ist der Rest abgeblendet
@@ -11263,8 +11261,8 @@
       input.value = String(value);
       input.setAttribute('aria-label', label);
       input.className = FORM_INPUT_CLASSES;
-      applyStyles(input, EXPERIMENT_INPUT_STYLES);
-      input.style.width = '5rem';
+      input.classList.add('ambient-input');
+      input.classList.add('ambient-w5');
       input.addEventListener('change', function () { onChange(input.value); });
       return input;
     }
@@ -11273,7 +11271,7 @@
       list.textContent = '';
       projectSettings.milestoneSp.forEach(function (entry, index) {
         const row = document.createElement('div');
-        applyStyles(row, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+        row.classList.add('ambient-row');
         const show = document.createElement('input');
         show.type = 'checkbox';
         show.checked = entry.show;
@@ -11307,7 +11305,7 @@
           save();
         });
         budget.step = '100';
-        budget.style.width = '6.5rem';
+        budget.classList.add('ambient-w65');
         budget.placeholder = 'Budget';
         [show, name, sold, createTextSpan('SP', FIELD_HINT_STYLES), budget, createTextSpan('€', FIELD_HINT_STYLES), remove].forEach(function (el) { row.appendChild(el); });
         list.appendChild(row);
@@ -11341,7 +11339,7 @@
     const budgetInput = createSoldInput('Budget in €', '', function () {});
     budgetInput.placeholder = 'Budget €';
     budgetInput.step = '100';
-    budgetInput.style.width = '6.5rem';
+    budgetInput.classList.add('ambient-w65');
     const add = document.createElement('button');
     add.type = 'button';
     add.textContent = '+';
@@ -11381,14 +11379,14 @@
     groupName.placeholder = 'Gruppe, z. B. Verkauft';
     groupName.setAttribute('aria-label', 'Name der Gruppe');
     groupName.className = FORM_INPUT_CLASSES;
-    applyStyles(groupName, EXPERIMENT_INPUT_STYLES);
+    groupName.classList.add('ambient-input');
     groupName.style.flex = '1 1 7rem';
     const groupMembers = document.createElement('input');
     groupMembers.type = 'text';
     groupMembers.placeholder = 'Meilensteine, z. B. Gen1 (MVP), Gen2';
     groupMembers.setAttribute('aria-label', 'Meilensteine der Gruppe, kommagetrennt');
     groupMembers.className = FORM_INPUT_CLASSES;
-    applyStyles(groupMembers, EXPERIMENT_INPUT_STYLES);
+    groupMembers.classList.add('ambient-input');
     groupMembers.style.flex = '2 1 10rem';
     const groupAdd = document.createElement('button');
     groupAdd.type = 'button';
@@ -11416,7 +11414,7 @@
       projectSettings.milestoneSpFilterOnly = value;
       save();
     }, {desc: 'Aus: ein Chip pro eingetragenem Meilenstein. An: nur der Chip des Meilensteins, nach dem das Board gerade gefiltert ist. „Gesamt“ bleibt immer sichtbar.'});
-    filterOnly.style.margin = '0 -1.1rem';
+    filterOnly.classList.add('ambient-bleed');
 
     card.element.appendChild(list);
     card.element.appendChild(addRow);
@@ -11543,7 +11541,7 @@
       label.appendChild(document.createTextNode(labelText));
       field.appendChild(label);
       input.className = FORM_INPUT_CLASSES;
-      applyStyles(input, EXPERIMENT_INPUT_STYLES);
+      input.classList.add('ambient-input');
       field.appendChild(input);
       if (hintText) field.appendChild(createTextSpan(hintText, FIELD_HINT_STYLES));
       const status = document.createElement('div');
@@ -11613,7 +11611,7 @@
       projectSettings.portalWarning = value;
       writeProjectConfigEntry(projectSettings.projectKey, {portalWarning: value});
     }, {desc: 'Aus, wenn dieses Board kein Portal nutzt: dann kein gelber Hinweis-Toast mehr.'});
-    warningToggle.style.margin = '0 -1.1rem';
+    warningToggle.classList.add('ambient-bleed');
     portal.element.appendChild(warningToggle);
 
     // Weitere Projekt-IDs unter einer Trennlinie, erst nach der Einrichtung sichtbar
