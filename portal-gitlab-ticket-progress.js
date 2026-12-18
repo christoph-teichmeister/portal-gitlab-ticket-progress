@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Portal GitLab Ticket Progress
 // @namespace    https://beyonder.de/
-// @version      2026.12.9
+// @version      2026.12.10
 // @description  Zeigt gebuchte Stunden aus dem Portal (konfigurierbare Base-URL) in GitLab-Issue-Boards an (nur bestimmte Spalten, z. B. WIP) als Progressbar, inkl. Debug-/Anzeigen-Toggles, Cache-Tools und Konfigurations-Toast.
 // @author       christoph-teichmeister
 // @match        https://gitlab.beyonder.de/*/-/*
@@ -25,7 +25,7 @@
    ******************************************************************/
 
     // Host- / Projekt-Konfiguration
-  const SCRIPT_VERSION = '2026.12.9';
+  const SCRIPT_VERSION = '2026.12.10';
   const TOOLBAR_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="GitLab ticket icon"><g fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10v2a1 1 0 0 1 0 4v2h-10v-2a1 1 0 0 1 0 -4z"/><path d="M6 7h4"/><path d="M6 9h3"/></g></svg>';
   const TIMESHEET_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" class="gl-button-icon gl-icon s16" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M165.66,90.34a8,8,0,0,1,0,11.32l-64,64a8,8,0,0,1-11.32-11.32l64-64A8,8,0,0,1,165.66,90.34ZM215.6,40.4a56,56,0,0,0-79.2,0L106.34,70.45a8,8,0,0,0,11.32,11.32l30.06-30a40,40,0,0,1,56.57,56.56l-30.07,30.06a8,8,0,0,0,11.31,11.32L215.6,119.6a56,56,0,0,0,0-79.2ZM138.34,174.22l-30.06,30.06a40,40,0,1,1-56.56-56.57l30.05-30.05a8,8,0,0,0-11.32-11.32L40.4,136.4a56,56,0,0,0,79.2,79.2l30.06-30.07a8,8,0,0,0-11.32-11.31Z"></path></svg>';
   // Sprite-URL enthält einen Hash, der sich pro GitLab-Release ändert → zur Laufzeit von der Seite lesen
@@ -367,6 +367,8 @@
       '.ambient-fin-summary-4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
       '.ambient-fin-tile{display:flex;flex-direction:column;gap:.15rem;padding:.8rem 1rem;border:1px solid var(--gl-border-color-default,#4c4b51);border-radius:8px}' +
       '.ambient-fin-tile b{font-size:1.05rem;font-weight:600;white-space:nowrap}' +
+      '.ambient-fin-tile b.ambient-fin-wrap{white-space:normal;font-size:.95rem}' +
+      '.ambient-fin-tile{min-width:0}' +
       '.ambient-fin-sub{font-size:.72rem;line-height:1.3;color:var(--gl-text-color-subtle,rgba(128,128,128,.95))}' +
       '.ambient-fin-label{font-size:.78rem;color:var(--gl-text-color-subtle,rgba(128,128,128,.95));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.ambient-fin-stack{position:relative;display:flex;height:24px;border-radius:999px;overflow:hidden;background:var(--gl-background-color-strong,rgba(128,128,128,.2))}' +
@@ -1945,6 +1947,7 @@
       portalWarning: !storedProjectConfig || storedProjectConfig.portalWarning !== false,
       closedDays: clampClosedDays(storedProjectConfig && storedProjectConfig.closedDays),
       doneLabels: parseDoneLabels(storedProjectConfig && storedProjectConfig.doneLabels),
+      poReviewWeight: clampPercent(storedProjectConfig && storedProjectConfig.poReviewWeight), // Anteil in %, mit dem SP in PO Review in „Voll-€/SP gesamt“ zählen (0 = gar nicht)
       milestoneSp: normalizeMilestoneSp(storedProjectConfig && storedProjectConfig.milestoneSp),
       milestoneSpFilterOnly: Boolean(storedProjectConfig && storedProjectConfig.milestoneSpFilterOnly),
       costMode: storedProjectConfig && storedProjectConfig.costMode === 'internal' ? 'internal' : 'external', // Standard extern: Kosten pro SP gegen den Verkaufspreis
@@ -3676,7 +3679,8 @@
     return (Array.isArray(raw) ? raw : []).filter(function (entry) {
       return entry && typeof entry.name === 'string' && ((entry.sold !== '' && Number.isFinite(Number(entry.sold))) || Number(entry.budget) > 0); // ohne SP nur mit Budget (sold 0)
     }).map(function (entry) {
-      return {name: entry.name.trim(), sold: Number(entry.sold) || 0, show: entry.show !== false, budget: Number(entry.budget) > 0 ? Number(entry.budget) : null};
+      return {name: entry.name.trim(), sold: Number(entry.sold) || 0, show: entry.show !== false, budget: Number(entry.budget) > 0 ? Number(entry.budget) : null,
+        members: Array.isArray(entry.members) ? entry.members.map(function (m) { return String(m).trim(); }).filter(Boolean) : []}; // members: Gruppen-Eintrag über mehrere Meilensteine
     });
   }
 
@@ -3690,6 +3694,32 @@
 
   function milestoneSpQuery(name) {
     return (name ? 'milestone=' + encodeURIComponent(name) + '&' : '') + 'state=all';
+  }
+
+  // Gruppen-Eintrag („Verkaufsumfang Gen1 + Gen2“): Meilensteine, die er zusammenfasst, sonst null
+  function entryMembers(projectSettings, name) {
+    const entry = projectSettings.milestoneSp.filter(function (e) { return e.name === name; })[0];
+    return entry && entry.members && entry.members.length ? entry.members : null;
+  }
+
+  // Gehört ein Ticket mit diesem Meilenstein zum Eintrag? Einzeln: derselbe Meilenstein, Gruppe: einer ihrer Meilensteine
+  function msMatches(projectSettings, name, ms) {
+    const members = entryMembers(projectSettings, name);
+    return members ? members.indexOf(ms) >= 0 : ms === name;
+  }
+
+  // SP-Summe eines Eintrags: bei einer Gruppe die zusammengelegten Abfragen ihrer Meilensteine
+  function fetchEntrySp(projectSettings, entry) {
+    if (!entry.members || !entry.members.length) return fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(entry.name));
+    return Promise.all(entry.members.map(function (n) { return fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(n)); })).then(function (parts) {
+      const total = {sp: 0, issues: 0, missing: 0, truncated: false, iids: [], msByIid: {}, closed: [], items: []};
+      parts.forEach(function (r) {
+        total.sp += r.sp; total.issues += r.issues; total.missing += r.missing; total.truncated = total.truncated || r.truncated;
+        total.iids = total.iids.concat(r.iids); total.closed = total.closed.concat(r.closed); total.items = total.items.concat(r.items);
+        Object.assign(total.msByIid, r.msByIid);
+      });
+      return total;
+    });
   }
 
   const milestoneChips = []; // Chips mit _ambientUpdate, für das Nachziehen der Kosten
@@ -3792,12 +3822,73 @@
     return String(raw || '').split(',').map(function (l) { return l.trim(); }).filter(Boolean);
   }
 
+  function clampPercent(raw) {
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 0;
+  }
+
+  // Fertige SP plus anteilig die SP in PO Review (Gewichtung in %), auf eine Nachkommastelle
+  function weightedDoneSp(done, review, percent) {
+    return Math.round((done + review * clampPercent(percent) / 100) * 10) / 10;
+  }
+
+  const poReviewCache = {};
+
+  // Offene Tickets mit Label „PO Review“ und SP (ohne die mit Fertig-Label), meilensteinunabhängig: [{iid, sp, ms}]
+  function fetchPoReviewItems(projectSettings) {
+    return memoPromise(poReviewCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + projectSettings.doneLabels.join(','), 5 * 60 * 1000, function () {
+      return fetchColumnSp(projectSettings.projectPath, buildColumnIssueQuery('', 'PO Review')).then(function (r) {
+        return r.items.filter(function (i) {
+          return !i.labels.some(function (l) { return projectSettings.doneLabels.indexOf(l) >= 0; });
+        }).map(function (i) { return {iid: i.iid, sp: i.sp, ms: i.ms}; });
+      });
+    });
+  }
+
+  // Summe der SP in PO Review; mit Eintragsname nur Tickets dieses Meilensteins (bzw. der Gruppe) oder ohne Meilenstein
+  function sumPoReviewSp(projectSettings, items, name) {
+    return Math.round(items.reduce(function (sum, i) {
+      return !name || msMatches(projectSettings, name, i.ms) || !i.ms ? sum + i.sp : sum;
+    }, 0) * 10) / 10;
+  }
+
+  function fetchPoReviewSp(projectSettings, name) {
+    return fetchPoReviewItems(projectSettings).then(function (items) { return sumPoReviewSp(projectSettings, items, name); });
+  }
+
+  // Ticket-Stunden der PO-Review-Tickets eines Eintrags (aus dem Fortschritts-Cache, sonst je eine Portal-Anfrage): [{sp, hours}] für den Overhead-Faktor
+  function loadPoReviewTickets(projectSettings, name) {
+    const hasToken = Boolean(getApiToken()) && !apiEndpointMissing;
+    return fetchPoReviewItems(projectSettings).then(function (items) {
+      return Promise.all(items.filter(function (i) { return i.sp > 0 && (!name || msMatches(projectSettings, name, i.ms) || !i.ms); }).map(function (i) {
+        const make = function (hours) { return {sp: i.sp, at: Date.now(), hours: hours}; };
+        const key = buildProgressCacheKey(projectSettings, i.iid);
+        const url = buildPortalUrl(projectSettings, i.iid);
+        const cached = key && getProgressCacheEntry(key);
+        if (cached) return Promise.resolve(make(cached.notFound ? {} : cached.hoursByEmployee || {}));
+        if (!url || !key || !hasToken) return Promise.resolve(make(null));
+        return loadProgressData(url, i.iid).then(function (d) {
+          setProgressCacheEntry(key, d || NOT_FOUND_SENTINEL, d ? undefined : NOT_FOUND_TTL_MS);
+          return make(d ? d.hoursByEmployee || {} : {});
+        }, function () { return make(null); });
+      }));
+    });
+  }
+
   const genWindowCache = {};
 
   const milestoneDatesCache = {};
 
   // Start und Fälligkeit des Meilensteins aus GitLab: {from, due} in ms (null, wenn nicht gesetzt)
   function fetchMilestoneDates(projectSettings, name) {
+    const members = entryMembers(projectSettings, name);
+    if (members) { // Gruppe: frühester Start bis späteste Fälligkeit ihrer Meilensteine
+      return Promise.all(members.map(function (n) { return fetchMilestoneDates(projectSettings, n); })).then(function (all) {
+        const froms = all.map(function (d) { return d.from; }).filter(Boolean);
+        const dues = all.map(function (d) { return d.due; }).filter(Boolean);
+        return {from: froms.length ? Math.min.apply(null, froms) : null, due: dues.length ? Math.max.apply(null, dues) : null};
+      });
+    }
     return memoPromise(milestoneDatesCache, (projectSettings.projectKey || projectSettings.projectPath) + '|' + name, FINANCE_CACHE_MS, function () {
       return glApi(projectSettings.projectPath, '/milestones?title=' + encodeURIComponent(name) + '&include_parent_milestones=true&per_page=20', 'Meilenstein-Zeitraum').then(function (list) {
         const ms = (list || []).filter(function (m) { return m.title === name; })[0];
@@ -3821,7 +3912,7 @@
         }, function () { return null; });
         return Promise.all([fetchTimesheetRows(projectSettings, monthKeyOf(from), monthKeyOf(to)), msOf]).then(function (res) {
           const ms = res[1];
-          const rows = ms ? res[0].filter(function (r) { return !/^#\d+$/.test(r.tag || '') || !ms[r.tag] || ms[r.tag] === name; }) : res[0];
+          const rows = ms ? res[0].filter(function (r) { return !/^#\d+$/.test(r.tag || '') || !ms[r.tag] || msMatches(projectSettings, name, ms[r.tag]); }) : res[0];
           const paths = rows.map(function (r) { return r.path; }).filter(function (path, i, all) { return path && all.indexOf(path) === i; });
           return Promise.all(paths.map(function (path) {
             return fetchLevelHistory(projectSettings, path).then(function (history) { return [path, history]; });
@@ -3884,12 +3975,12 @@
       chip.appendChild(createTextSpan(milestoneSpLabel(entry) + ' …', {}));
       chip.firstChild.className = 'ambient-ms-part ambient-ms-name';
       chip.addEventListener('click', function () { // neu laden statt 5 Minuten Cache abzuwarten
-        delete columnSpCache[projectSettings.projectPath + '?' + milestoneSpQuery(entry.name)];
+        (entry.members && entry.members.length ? entry.members : [entry.name]).forEach(function (n) { delete columnSpCache[projectSettings.projectPath + '?' + milestoneSpQuery(n)]; });
         el.removeAttribute('data-ambient-key');
         if (rescanHook) rescanHook();
       });
       el.appendChild(chip);
-      fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(entry.name)).then(function (total) {
+      fetchEntrySp(projectSettings, entry).then(function (total) {
         if (chip.parentNode !== el) return; // inzwischen neu aufgebaut
         const sp = Math.round(total.sp * 10) / 10;
         const hasSold = entry.sold > 0; // Eintrag nur mit Budget: keine verkauften SP, nur die SP im Board
@@ -3978,7 +4069,9 @@
                 const full = bd.full;
                 if (full > 0 && st.cost > 0 && st.sp > 0) { // Overhead-Faktor für Karten und Spalten-Header, bei Änderung neu zeichnen
                   const fkey = projectSettings.projectKey || projectSettings.projectPath;
-                  const factor = Math.min(20, Math.max(1, Math.round(full / (st.cost / st.sp) * 10) / 10));
+                  const w = clampPercent(projectSettings.poReviewWeight) / 100; // Ticket-Seite wie die Voll-Seite: PO-Review-Tickets mit Kosten und SP anteilig
+                  const rv = d.review && w > 0 ? d.review : {sp: 0, cost: 0};
+                  const factor = Math.min(20, Math.max(1, Math.round(full / ((st.cost + w * rv.cost) / (st.sp + w * rv.sp)) * 10) / 10));
                   const byMs = overheadFactors[fkey] || (overheadFactors[fkey] = {});
                   if (byMs[entry.name] !== factor) {
                     byMs[entry.name] = factor;
@@ -3989,7 +4082,7 @@
                     }, 0);
                   }
                 }
-                chip._perSp = {text: 'Ø ' + formatEuroShort(perSp, 100000) + (full ? ' · Voll ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price), title: bd.title};
+                chip._perSp = {text: '\uD83D\uDEE0\uFE0F ' + formatEuroShort(perSp, 100000) + (full ? ' · \uD83D\uDCB0 ' + formatEuroShort(full, 100000) : '') + '/SP', tone: costTone(full || perSp, price), title: bd.title};
               }
             }
             chip._ambientUpdate();
@@ -3998,6 +4091,8 @@
             const own = data.tickets.filter(function (t) { return mine[t.iid]; });
             chip._perSpSt = {needsToken: data.needsToken, all: data.tickets, own: own, st: closedTicketStats(own, null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
             chip._updatePerSp();
+            if (projectSettings.poReviewWeight > 0 && entry.name) fetchPoReviewSp(projectSettings, entry.name).then(function (r) { chip._perSpSt.reviewSp = r; chip._updatePerSp(); }, function () {});
+            if (projectSettings.poReviewWeight > 0 && entry.name) loadPoReviewTickets(projectSettings, entry.name).then(function (list) { chip._perSpSt.review = closedTicketStats(list, null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)); chip._updatePerSp(); }, function () {});
             if (entry.name) { // Voll-€/SP braucht das Zeitfenster des Meilensteins
               fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { chip._genCost = r; chip._updatePerSp(); })
                 .catch(function (err) { chip._genFail = (err && err.message) || 'unbekannt'; chip._updatePerSp(); });
@@ -4656,11 +4751,11 @@
       table('Voll-€/SP: alle Projektkosten ' + day(g.from) + ' – ' + day(g.to), ['Posten', 'Stunden', '€ pro h', 'Kosten'],
         bd.fullRows.map(function (r) { return [r.label + (r.detail ? ' (' + r.detail + ')' : ''), r.hours === null ? '' : String(r.hours), r.more ? '' : r.rate === null ? '?' : formatEuro(r.rate), formatEuro(r.cost)]; }),
         ['Summe', '', '', formatEuro(g.cost)]);
-      result(formatEuro(g.cost) + ' ÷ ' + bd.fullSp + ' fertige SP = ' + formatEuro(bd.full) + ' pro SP', bd.full, bd.price ? 'Erlös ' + bd.fullSp + ' SP × ' + formatEuro(bd.price) + ' VP = ' + formatEuro(bd.fullSp * bd.price) : '');
+      result(formatEuro(g.cost) + ' ÷ ' + bd.fullSp + bd.spWhat + ' = ' + formatEuro(bd.full) + ' pro SP', bd.full, bd.price ? 'Erlös ' + bd.fullSp + ' SP × ' + formatEuro(bd.price) + ' VP = ' + formatEuro(bd.fullSp * bd.price) : '');
     }
     if (bd.st.sp < PER_SP_MIN_SP) line('Wenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.');
     if (bd.st.missing) line(bd.st.missing + ' Tickets ohne Buchungsdaten.');
-    line('Ticket-€/SP: nur Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte). Voll-€/SP: alle Projektkosten im Zeitraum (auch PO, SCRUM, Meetings) ÷ fertige SP des Meilensteins und von Tickets ohne Meilenstein.' + (bd.price ? ' VP: ' + formatEuro(bd.price) + ' pro SP.' : ''), 'ambient-fin-note');
+    line('Ticket-€/SP: nur Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte). Voll-€/SP: alle Projektkosten im Zeitraum (auch PO, SCRUM, Meetings) ÷ fertige SP des Meilensteins und von Tickets ohne Meilenstein (SP in PO Review anteilig, falls „PO Review zählt anteilig“ gesetzt ist).' + (bd.price ? ' VP: ' + formatEuro(bd.price) + ' pro SP.' : ''), 'ambient-fin-note');
     return wrap;
   }
 
@@ -4668,17 +4763,20 @@
   function perSpBreakdown(projectSettings, name, d, genCost, genFail) {
     const price = effectiveSpPrice(projectSettings);
     const st = d.st;
-    const help = '\n\nSo gerechnet:\n• Ticket-€/SP: Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte) ÷ deren SP' + (name ? '\n• Voll-€/SP: alle Projektkosten im Zeitraum des Meilensteins (auch PO, SCRUM, Meetings) ÷ fertige SP dieses Meilensteins und von Tickets ohne Meilenstein' : '') + (price ? '\n\nVerkaufspreis (VP): ' + formatEuro(price) + ' pro SP' : '');
+    const help = '\n\nSo gerechnet:\n• Ticket-€/SP: Buchungen auf fertigen Tickets (geschlossen oder mit Label der inoffiziellen Closed-Spalte) ÷ deren SP' + (name ? '\n• Voll-€/SP: alle Projektkosten im Zeitraum des Meilensteins (auch PO, SCRUM, Meetings) ÷ fertige SP dieses Meilensteins und von Tickets ohne Meilenstein (SP in PO Review anteilig, falls „PO Review zählt anteilig“ gesetzt ist)' : '') + (price ? '\n\nVerkaufspreis (VP): ' + formatEuro(price) + ' pro SP' : '');
     if (d.needsToken) return {state: 'token', title: 'Braucht API-Token (Zahnrad → Portal-Verbindung).' + help};
     if (!st.sp) return {state: 'empty', title: 'Noch keine fertigen Tickets mit SP.' + help};
     const perSp = st.cost / st.sp;
     // Voll: alle Projektkosten im Zeitfenster ÷ fertige SP im Fenster von Tickets dieses Meilensteins oder ohne Meilenstein (andere Meilensteine zählen in ihr eigenes Budget)
-    const fullSp = name && genCost ? Math.round(d.all.reduce(function (sum, t) {
-      return (t.ms === name || !t.ms) && t.at >= genCost.from && t.at <= genCost.to ? sum + t.sp : sum;
+    const doneSp = name && genCost ? Math.round(d.all.reduce(function (sum, t) {
+      return (msMatches(projectSettings, name, t.ms) || !t.ms) && t.at >= genCost.from && t.at <= genCost.to ? sum + t.sp : sum;
     }, 0) * 10) / 10 : 0;
+    const reviewSp = d.reviewSp || 0; // SP in PO Review, anteilig laut Einstellung „PO Review zählt anteilig“
+    const fullSp = name && genCost && (doneSp > 0 || reviewSp > 0) ? weightedDoneSp(doneSp, reviewSp, projectSettings.poReviewWeight) : 0;
+    const spWhat = reviewSp && projectSettings.poReviewWeight > 0 ? ' SP (' + doneSp + ' fertig + ' + projectSettings.poReviewWeight + ' % von ' + reviewSp + ' SP in PO Review)' : ' fertige SP';
     const full = fullSp > 0 ? genCost.cost / fullSp : 0;
-    const title = 'Ticket-€/SP: ' + formatEuro(perSp) + '\n' + ticketGroupLines(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)).join('\n') + '\n  Summe: ' + st.tickets + ' Tickets, ' + st.sp + ' SP, ' + formatEuro(st.cost) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' pro SP' + (price ? '\n  Erlös: ' + st.sp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(st.sp * price) : '') + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  Projektkosten ' + new Date(genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(genCost.to).toLocaleDateString('de-DE') + ':\n' + tagCostLines(genCost.tags, genCost.scoped).join('\n') + '\n  Summe: ' + formatEuro(genCost.cost) + '\n  ' + formatEuro(genCost.cost) + ' ÷ ' + fullSp + ' fertige SP = ' + formatEuro(full) + ' pro SP' + (price ? '\n  Erlös: ' + fullSp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(fullSp * price) : '') : name && genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help;
-    return {perSp: perSp, full: full, fullSp: fullSp, st: st, price: price, title: title, genCost: full ? genCost : null,
+    const title = 'Ticket-€/SP: ' + formatEuro(perSp) + '\n' + ticketGroupLines(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)).join('\n') + '\n  Summe: ' + st.tickets + ' Tickets, ' + st.sp + ' SP, ' + formatEuro(st.cost) + '\n  ' + formatEuro(st.cost) + ' ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' pro SP' + (price ? '\n  Erlös: ' + st.sp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(st.sp * price) : '') + (full ? '\n\nVoll-€/SP: ' + formatEuro(full) + '\n  Projektkosten ' + new Date(genCost.from).toLocaleDateString('de-DE') + ' – ' + new Date(genCost.to).toLocaleDateString('de-DE') + ':\n' + tagCostLines(genCost.tags, genCost.scoped).join('\n') + '\n  Summe: ' + formatEuro(genCost.cost) + '\n  ' + formatEuro(genCost.cost) + ' ÷ ' + fullSp + spWhat + ' = ' + formatEuro(full) + ' pro SP' + (price ? '\n  Erlös: ' + fullSp + ' SP × ' + formatEuro(price) + ' VP = ' + formatEuro(fullSp * price) : '') : name && genFail ? '\n\nVoll-€/SP nicht berechenbar: ' + genFail : '') + (st.sp < PER_SP_MIN_SP ? '\n\nWenig Aussage: unter ' + PER_SP_MIN_SP + ' SP.' : '') + (st.missing ? '\n' + st.missing + ' Tickets ohne Buchungsdaten.' : '') + help;
+    return {perSp: perSp, full: full, fullSp: fullSp, spWhat: spWhat, st: st, price: price, title: title, genCost: full ? genCost : null,
       rows: ticketGroupRows(d.own, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings)),
       fullRows: full ? tagCostRows(genCost.tags, genCost.scoped) : []};
   }
@@ -6846,13 +6944,21 @@
       let done = 1;
       if (onProgress) onProgress(done, offsets.length + 1, total);
       return Promise.all(offsets.map(function (offset) {
-        return getPage(offset).then(function (page) {
+        // Seite zu kurz (Portal liefert gelegentlich weniger als 50 Zeilen): bis zu 3 Mal nachladen
+        const want = Math.min(50, total - offset);
+        const loadFull = function (tries) {
+          return getPage(offset).then(function (page) {
+            if ((page.results || []).length >= want || tries <= 1) return page;
+            return loadFull(tries - 1);
+          });
+        };
+        return loadFull(3).then(function (page) {
           done += 1;
           if (onProgress) onProgress(done, offsets.length + 1, total);
           return page;
         });
       })).then(function (pages) {
-        const rows = toRows(first.results).concat.apply([], pages.map(function (page) { return toRows(page.results); }));
+        const rows = [].concat(toRows(first.results), ...pages.map(function (page) { return toRows(page.results); })); // erste Seite gehört dazu
         timesheetCache[cacheKey] = {at: Date.now(), rows: rows};
         return rows;
       });
@@ -7607,30 +7713,66 @@
     }
 
     const TOKEN_HINT = 'braucht API-Token (Zahnrad → Portal-Verbindung)';
-    const PER_SP_HELP = 'Kosten pro SP = Kosten der Buchungen auf den geschlossenen Tickets (mit SP) ÷ deren Story Points, verglichen mit dem Verkaufspreis (VP) pro SP. Die Kosten gehören zum Zeitraum, in dem das Ticket geschlossen wurde. Voll (nur „gesamt“) = alle Projektkosten ÷ dieselben SP. Nicht zugeordnet = Gesamtkosten minus diese Ticketkosten: offene Tickets, Termine und Rollen ohne Ticket (PO, Design, SM) sowie Tickets ohne SP.';
+    const PER_SP_HELP = 'Kosten pro SP = Kosten der Buchungen auf den geschlossenen Tickets (mit SP) ÷ deren Story Points, verglichen mit dem Verkaufspreis (VP) pro SP. Die Kosten gehören zum Zeitraum, in dem das Ticket geschlossen wurde. Voll (nur „gesamt“) = alle Projektkosten ÷ fertige SP plus anteilig die SP in PO Review (Einstellung „PO Review zählt anteilig“). Die Monats- und Zeitraum-Kacheln zählen PO Review nicht, weil es kein Fertig-Datum hat. Nicht zugeordnet = Gesamtkosten minus diese Ticketkosten: offene Tickets, Termine und Rollen ohne Ticket (PO, Design, SM) sowie Tickets ohne SP.';
 
     function perSpTile(first, last, spPrice, label, modeText, mode, fullCost) {
       const tileEl = tile('Kosten pro SP (' + label + ')', '…', PER_SP_HELP);
       const sub = createTextSpan('VP ' + formatEuro(spPrice));
       sub.className = 'ambient-fin-sub';
       tileEl.appendChild(sub);
-      closedStats(first, last, mode).then(function (st) {
+      const reviewP = fullCost > 0 && projectSettings.poReviewWeight > 0 ? fetchPoReviewSp(projectSettings).catch(function () { return 0; }) : Promise.resolve(0);
+      Promise.all([closedStats(first, last, mode), reviewP]).then(function (res) {
+        const st = res[0];
+        const reviewSp = res[1];
         const b = tileEl.querySelector('b');
         if (st.needsToken) { b.textContent = '—'; sub.textContent = 'VP ' + formatEuro(spPrice) + ' · ' + TOKEN_HINT; return; }
         if (!st.sp) { b.textContent = '—'; sub.textContent = 'VP ' + formatEuro(spPrice) + ' · keine SP geschlossen'; return; }
         const perSp = st.cost / st.sp;
-        const fullPerSp = fullCost > 0 ? fullCost / st.sp : 0; // Voll (alle Projektkosten) ist die Zahl, die zählt: groß; Ticket-€/SP nur darunter
+        const fullSp = weightedDoneSp(st.sp, reviewSp, projectSettings.poReviewWeight); // fertige SP plus anteilig PO Review
+        const fullPerSp = fullCost > 0 ? fullCost / fullSp : 0; // Voll (alle Projektkosten) ist die Zahl, die zählt: groß; Ticket-€/SP nur darunter
         b.textContent = formatEuro(fullPerSp || perSp);
         b.className = 'ambient-fin-tone ' + costTone(fullPerSp || perSp, spPrice);
-        if (fullPerSp) b.title = 'ACHTUNG: Das rechnet gesamt (ganzes Projekt) und nicht auf einen Meilenstein begrenzt.\n\nVoll-€/SP = alle Projektkosten ' + formatEuro(fullCost) + ' (auch PO, SCRUM, Meetings, offene Tickets) ÷ ' + st.sp + ' fertige SP = ' + formatEuro(fullPerSp) + ' pro SP. Der Wert am Board-Chip („Voll“) ist dagegen auf den Zeitraum des Meilensteins begrenzt und kann deshalb abweichen.';
+        if (fullPerSp) b.title = 'ACHTUNG: Das rechnet gesamt (ganzes Projekt) und nicht auf einen Meilenstein begrenzt.\n\nVoll-€/SP = alle Projektkosten ' + formatEuro(fullCost) + ' (auch PO, SCRUM, Meetings, offene Tickets) ÷ ' + fullSp + (reviewSp ? ' SP (' + st.sp + ' fertig + ' + projectSettings.poReviewWeight + ' % von ' + reviewSp + ' SP in PO Review)' : ' fertige SP') + ' = ' + formatEuro(fullPerSp) + ' pro SP. Der Wert am Board-Chip („Voll“) ist dagegen auf den Zeitraum des Meilensteins begrenzt und kann deshalb abweichen.';
         sub.textContent = 'VP ' + formatEuro(spPrice) + ' · ' + st.sp + ' SP, ' + formatEuro(st.cost) + ' auf ' + st.tickets + ' Tickets' + (st.sp < PER_SP_MIN_SP ? ' (wenig Aussage)' : '') + (st.missing ? ' · ' + st.missing + ' ohne Buchungsdaten' : '');
         if (fullPerSp) {
-          const fullLine = createTextSpan('Voll: ' + formatEuro(fullCost) + ' ÷ ' + st.sp + ' SP · Ticket-€/SP nur ' + formatEuro(perSp));
+          const fullLine = createTextSpan('Voll: ' + formatEuro(fullCost) + ' ÷ ' + fullSp + ' SP' + (reviewSp ? ' (inkl. ' + projectSettings.poReviewWeight + ' % PO Review)' : '') + ' · Ticket-€/SP nur ' + formatEuro(perSp));
           fullLine.className = 'ambient-fin-sub';
           tileEl.appendChild(fullLine);
         }
         tileEl.title = 'Kosten pro SP – ' + formatEuro(st.cost) + ' (' + modeText + ') ÷ ' + st.sp + ' SP = ' + formatEuro(perSp) + ' gegen VP ' + formatEuro(spPrice) + (st.truncated ? ' (nur die 300 jüngsten geschlossenen Tickets)' : '') + '. ' + PER_SP_HELP;
       }).catch(function (err) { warn('Kosten pro SP fehlgeschlagen:', err); sub.textContent = 'VP ' + formatEuro(spPrice) + ' · Laden fehlgeschlagen'; });
+      return tileEl;
+    }
+
+    // Verkauft-Sicht: verkaufte SP × VP als Budget gegen die Projektkosten und die fertigen SP.
+    // Mit Gruppen-Eintrag (z. B. Gen1 + Gen2): nur dessen Zeitraum, Meilensteine und Tickets ohne Meilenstein; sonst Summe aller Meilensteine gegen alle Kosten
+    function soldTile(spPrice, total, modeText, mode) {
+      const group = projectSettings.milestoneSp.filter(function (e) { return e.name && e.members && e.members.length; })[0];
+      const soldSp = group ? group.sold : projectSettings.milestoneSp.reduce(function (sum, e) { return e.name ? sum + e.sold : sum; }, 0);
+      if (!(soldSp > 0)) return null;
+      const budget = soldSp * spPrice;
+      const label = group ? group.name : 'Verkauft';
+      const tileEl = tile(label + ' (' + soldSp + ' SP)', '…', (group ? 'Gruppe ' + group.members.join(' + ') + ': ' : '') + 'Verkaufte SP × VP ' + formatEuro(spPrice) + ' = Budget, dagegen die Projektkosten (' + modeText + ').');
+      const sub = createTextSpan('VP ' + formatEuro(spPrice));
+      sub.className = 'ambient-fin-sub';
+      tileEl.appendChild(sub);
+      const reviewP = projectSettings.poReviewWeight > 0 ? fetchPoReviewSp(projectSettings, group && group.name).catch(function () { return 0; }) : Promise.resolve(0);
+      const costP = group ? fetchMilestoneWindowCost(projectSettings, group.name) : Promise.resolve({cost: total});
+      Promise.all([closedTicketData(), costP, reviewP]).then(function (res) {
+        const data = res[0];
+        const cost = res[1].cost;
+        const b = tileEl.querySelector('b');
+        b.classList.add('ambient-fin-wrap');
+        b.textContent = formatEuro(cost).replace(/\s/g, '\u00a0') + ' / ' + formatEuro(budget).replace(/\s/g, '\u00a0'); // Umbruch nur am Schrägstrich
+        b.className = 'ambient-fin-tone ambient-fin-wrap ' + costTone(cost, budget);
+        if (data.needsToken) { sub.textContent = Math.round(cost / budget * 100) + ' % verbraucht · ' + TOKEN_HINT; return; }
+        const doneSp = Math.round(data.tickets.reduce(function (sum, t) {
+          const inScope = group ? (msMatches(projectSettings, group.name, t.ms) || !t.ms) && t.at >= res[1].from && t.at <= res[1].to : true;
+          return inScope ? sum + t.sp : sum;
+        }, 0) * 10) / 10;
+        const done = weightedDoneSp(doneSp, res[2], projectSettings.poReviewWeight);
+        sub.textContent = Math.round(cost / budget * 100) + ' % verbraucht · ' + done + ' von ' + soldSp + ' SP fertig (' + Math.round(done / soldSp * 100) + ' %)' + (done > 0 ? ' · ' + formatEuro(cost / done) + ' pro SP' : '');
+      }).catch(function (err) { warn('Verkauft-Kachel fehlgeschlagen:', err); sub.textContent = 'Laden fehlgeschlagen'; });
       return tileEl;
     }
 
@@ -7709,6 +7851,8 @@
       const spPrice = effectiveSpPrice(projectSettings);
       if (spPrice && model.total > 0 && projectSettings.projectPath) {
         summary.appendChild(perSpTile(null, null, spPrice, 'gesamt', modeText, mode, model.total));
+        const sold = soldTile(spPrice, model.total, modeText, mode);
+        if (sold) summary.appendChild(sold);
         summary.appendChild(unassignedTile(model.total, modeText, mode));
       }
       content.appendChild(summary);
@@ -8194,7 +8338,7 @@
       const token = ++burnupToken;
       body.appendChild(createTextSpan('Lade Tickets …', {}));
       body.firstChild.className = 'ambient-fin-note';
-      Promise.all([fetchColumnSp(projectSettings.projectPath, milestoneSpQuery(entry.name)),
+      Promise.all([fetchEntrySp(projectSettings, entry),
         entry.name ? fetchMilestoneDates(projectSettings, entry.name) : Promise.resolve({from: null, due: null})]).then(function (res) {
         if (token !== burnupToken) return; // inzwischen anderer Eintrag gewählt
         const total = res[0];
@@ -8232,8 +8376,9 @@
         let perSpState = null; // Ticketdaten + Zeitfenster-Kosten des Meilensteins für die Kachel „Kosten pro SP“
         if (entry.name && costOn && projectSettings.costPeople.length) {
           loadClosedTickets(projectSettings).then(function (data) {
-            const own = data.tickets.filter(function (t) { return t.ms === entry.name; });
+            const own = data.tickets.filter(function (t) { return msMatches(projectSettings, entry.name, t.ms); });
             perSpState = {needsToken: data.needsToken, all: data.tickets, own: own, st: closedTicketStats(own, null, null, projectSettings.costPeople, readInternalRates(projectSettings.projectKey), effectiveCostMode(projectSettings))};
+            if (projectSettings.poReviewWeight > 0) fetchPoReviewSp(projectSettings, entry.name).then(function (r) { perSpState.reviewSp = r; draw(); }, function () {});
             draw();
             return fetchMilestoneWindowCost(projectSettings, entry.name).then(function (r) { perSpState.genCost = r; }, function (err) { perSpState.genFail = (err && err.message) || 'unbekannt'; });
           }).then(function () { if (perSpState) draw(); }, function (err) { warn('Kosten pro SP (Burn-up) fehlgeschlagen:', err); });
@@ -10951,7 +11096,31 @@
     priceRow.appendChild(createTextSpan('Verkaufspreis (VP) pro SP', {flex: '1 1 auto'}));
     priceRow.appendChild(priceInput);
     priceRow.appendChild(createTextSpan('€', FIELD_HINT_STYLES));
+    // Gewichtung der SP in PO Review für Voll-€/SP gesamt und die Verkauft-Kachel (wie im Project Memory); 0 = PO Review zählt nicht
+    const reviewRow = document.createElement('div');
+    applyStyles(reviewRow, {display: 'flex', alignItems: 'center', gap: '0.5rem'});
+    const reviewInput = document.createElement('input');
+    reviewInput.type = 'number';
+    reviewInput.min = '0';
+    reviewInput.max = '100';
+    reviewInput.step = '5';
+    reviewInput.placeholder = '0';
+    reviewInput.value = String(projectSettings.poReviewWeight);
+    reviewInput.title = 'Mit wie viel Prozent zählen SP offener Tickets mit dem Label „PO Review“ im Finanzen-Tab (Voll-€/SP gesamt, Verkauft-Kachel)? 0 = gar nicht, 100 = wie fertige.';
+    reviewInput.setAttribute('aria-label', 'Gewichtung der SP in PO Review in Prozent');
+    reviewInput.className = FORM_INPUT_CLASSES;
+    applyStyles(reviewInput, EXPERIMENT_INPUT_STYLES);
+    reviewInput.style.width = '6.5rem';
+    onTyped(reviewInput, function () {
+      projectSettings.poReviewWeight = clampPercent(reviewInput.value);
+      writeProjectConfigEntry(projectSettings.projectKey, {poReviewWeight: projectSettings.poReviewWeight});
+    });
+    reviewRow.appendChild(createTextSpan('PO Review zählt anteilig', {flex: '1 1 auto'}));
+    reviewRow.appendChild(reviewInput);
+    reviewRow.appendChild(createTextSpan('%', FIELD_HINT_STYLES));
     function updatePriceState() { // ohne SP-Abrechnung ausgegraut
+      reviewInput.disabled = !projectSettings.spPricing;
+      reviewRow.style.opacity = projectSettings.spPricing ? '1' : '0.45';
       priceInput.disabled = !projectSettings.spPricing;
       priceRow.style.opacity = projectSettings.spPricing ? '1' : '0.45';
       splitSelect.disabled = !projectSettings.spPricing;
@@ -11037,14 +11206,14 @@
     // Internes Projekt (Portal-Kategorie): Verkaufs- und Abrechnungsoptionen ausgegraut, mit Begründung
     const internalNote = createTextSpan('Internes Projekt laut Portal: es wird nichts verkauft, deshalb zählen hier nur interne Kosten. Sätze extern, Story-Point-Abrechnung, Zeitlimit und Ergebnis-Darstellung sind ausgegraut.', FIELD_HINT_STYLES);
     internalNote.hidden = true;
-    const sellingControls = [external, spPricingSwitch, priceRow, timeSwitch, limitBox, split];
+    const sellingControls = [external, spPricingSwitch, priceRow, reviewRow, timeSwitch, limitBox, split];
     function updateInternalState() {
       const internal = Boolean(projectSettings.projectInternal);
       internalNote.hidden = !internal;
       sellingControls.forEach(function (el) {
         el.inert = internal;
         if (internal) el.style.opacity = '0.45';
-        else if (el === priceRow) updatePriceState();
+        else if (el === priceRow || el === reviewRow) updatePriceState();
         else if (el === limitBox) updateLimitState();
         else el.style.opacity = '1';
       });
@@ -11058,7 +11227,7 @@
       rerenderProgressFromCache();
       scheduleMilestoneChipRefresh();
     });
-    [internalNote, external, ratesHint, table, actions, spPricingSwitch, priceRow, timeSwitch, limitBox, split].forEach(function (el) { rest.appendChild(el); });
+    [internalNote, external, ratesHint, table, actions, spPricingSwitch, priceRow, reviewRow, timeSwitch, limitBox, split].forEach(function (el) { rest.appendChild(el); });
     updateInternalState();
     function updateRestState() {
       applyStyles(rest, {opacity: projectSettings.costShow ? '1' : '0.45', pointerEvents: projectSettings.costShow ? '' : 'none'});
@@ -11114,7 +11283,7 @@
           entry.show = show.checked;
           save();
         });
-        const name = createTextSpan(milestoneSpLabel(entry), {flex: '1 1 auto', minWidth: '0', overflowWrap: 'anywhere'});
+        const name = createTextSpan(milestoneSpLabel(entry) + (entry.members && entry.members.length ? ' (' + entry.members.join(' + ') + ')' : ''), {flex: '1 1 auto', minWidth: '0', overflowWrap: 'anywhere'});
         const sold = createSoldInput('Verkaufte SP für ' + milestoneSpLabel(entry), entry.sold || '', function (value) {
           if (!Number.isFinite(Number(value)) || (value === '' && !entry.budget)) return renderList();
           entry.sold = Number(value) || 0;
@@ -11204,6 +11373,45 @@
     });
     [pickerSlot, soldInput, budgetInput, add].forEach(function (el) { addRow.appendChild(el); });
 
+    // Gruppen-Eintrag: mehrere Meilensteine zusammen verkauft (z. B. Gen1 + Gen2): ein Chip und eine Verkauft-Kachel über den ganzen Verkaufsumfang
+    const groupRow = document.createElement('div');
+    applyStyles(groupRow, {display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem'});
+    const groupName = document.createElement('input');
+    groupName.type = 'text';
+    groupName.placeholder = 'Gruppe, z. B. Verkauft';
+    groupName.setAttribute('aria-label', 'Name der Gruppe');
+    groupName.className = FORM_INPUT_CLASSES;
+    applyStyles(groupName, EXPERIMENT_INPUT_STYLES);
+    groupName.style.flex = '1 1 7rem';
+    const groupMembers = document.createElement('input');
+    groupMembers.type = 'text';
+    groupMembers.placeholder = 'Meilensteine, z. B. Gen1 (MVP), Gen2';
+    groupMembers.setAttribute('aria-label', 'Meilensteine der Gruppe, kommagetrennt');
+    groupMembers.className = FORM_INPUT_CLASSES;
+    applyStyles(groupMembers, EXPERIMENT_INPUT_STYLES);
+    groupMembers.style.flex = '2 1 10rem';
+    const groupAdd = document.createElement('button');
+    groupAdd.type = 'button';
+    groupAdd.textContent = '+ Gruppe';
+    groupAdd.title = 'Gruppe hinzufügen: verkaufte SP = Summe der eingetragenen Meilensteine';
+    groupAdd.className = 'ambient-btn btn gl-button btn-default btn-sm';
+    groupAdd.addEventListener('click', function () {
+      const name = groupName.value.trim();
+      const members = parseDoneLabels(groupMembers.value); // kommagetrennte Liste wie bei den Labels
+      if (!name || !members.length || projectSettings.milestoneSp.some(function (e) { return e.name === name; })) return;
+      const sold = members.reduce(function (sum, m) {
+        const e = projectSettings.milestoneSp.filter(function (x) { return x.name === m && !x.members.length; })[0];
+        return sum + (e ? e.sold : 0);
+      }, 0);
+      projectSettings.milestoneSp.push({name: name, sold: sold, show: true, budget: null, members: members});
+      groupName.value = '';
+      groupMembers.value = '';
+      save();
+      renderList();
+      renderPicker();
+    });
+    [groupName, groupMembers, groupAdd].forEach(function (el) { groupRow.appendChild(el); });
+
     const filterOnly = makeSwitch('Nur Chip des gefilterten Meilensteins', projectSettings.milestoneSpFilterOnly, function (value) {
       projectSettings.milestoneSpFilterOnly = value;
       save();
@@ -11212,6 +11420,7 @@
 
     card.element.appendChild(list);
     card.element.appendChild(addRow);
+    card.element.appendChild(groupRow);
     card.element.appendChild(filterOnly);
     renderList();
     renderPicker();

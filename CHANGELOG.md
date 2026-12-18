@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026.12.10
+
+- Der Overhead-Faktor (Erlös-Grenze, roter Strich an Tickets und Spalten-Headern) zählt PO-Review-Tickets mit Kosten und SP im selben Prozentsatz wie Voll-€/SP, statt sie nur auf der Voll-Seite zu berücksichtigen.
+- Fix: Beim Laden der Portal-Buchungen ging die erste Seite (50 Zeilen) verloren, sobald ein Zeitraum mehr als 50 Buchungen hatte. Das drückte u. a. die Kosten im Meilenstein-Fenster (Chip, Burn-up, Verkauft). Zu kurze Seiten werden zusätzlich bis zu 3 Mal nachgeladen.
+- Meilenstein-Chips zeigen statt „Ø … · Voll …“ jetzt „🛠️ Ticket-€/SP · 💰 Voll-€/SP“ (Dev-Arbeit auf Tickets bzw. alle Projektkosten).
+- Finanzen-Tab: Neue Einstellung „PO Review anteilig“ (Prozent). Voll-€/SP „gesamt“ zählt SP offener Tickets mit dem Label „PO Review“ anteilig zu den fertigen SP, wie das Project Memory.
+- Finanzen-Tab: Neue Kachel „Verkauft“: verkaufte SP (Summe der Meilensteine) × VP als Budget gegen alle Projektkosten, dazu die fertigen SP im Verhältnis zu den verkauften und die Kosten pro SP.
+- Voll-€/SP am Chip und im Burn-up zählt SP in PO Review ebenfalls anteilig (nur Tickets des Eintrags bzw. ohne Meilenstein), wenn „PO Review zählt anteilig“ gesetzt ist.
+- Verkaufte SP: Neue Gruppen-Einträge („+ Gruppe“) fassen mehrere Meilensteine zusammen, die zusammen verkauft wurden (z. B. Gen1 + Gen2). Chip, Burn-up und Verkauft-Kachel rechnen dann über den ganzen Verkaufsumfang: Zeitraum vom frühesten Start bis zur spätesten Fälligkeit, SP der Gruppe plus Tickets ohne Meilenstein, Buchungen ohne Tickets anderer Meilensteine.
+
 ## 2026.12.9
 
 - Burn-up: Die Ergebniszeilen der Kosten pro SP (Kosten ÷ SP = € pro SP) sind groß, fett und in Ampelfarbe, der Erlös steht klein daneben.
